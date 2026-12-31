@@ -1,1 +1,113 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NIX 364</title>
+<style>
+*{box-sizing:border-box}
+body{font-family:system-ui;margin:0;padding:20px 16px 110px;background:#eef7f6;color:#222}
+.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
+.logo{font-size:30px;font-weight:900;letter-spacing:-1px}.logo span{color:#00bfa6}
+button{padding:12px 18px;font-size:14px;font-weight:800;border:0;border-radius:18px;background:#00bfa6;color:#fff}
+.card{background:#fff;border-radius:26px;padding:20px;margin:14px 0;box-shadow:0 4px 20px rgba(0,0,0,.04)}
+.ringwrap{display:flex;align-items:center;gap:18px}
+.ring{width:150px;height:150px;flex:none}.legend{flex:1}
+.leg{display:flex;align-items:center;gap:10px;margin:16px 0}
+.dot{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;color:#fff;font-size:18px;flex:none}
+.leg b{font-size:26px;display:block;line-height:1}.leg small{color:#999}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.health{background:#fff;border-radius:26px;padding:20px;min-height:170px;box-shadow:0 4px 20px rgba(0,0,0,.04)}
+.health h4{margin:0 0 34px;font-weight:500;font-size:17px}
+.health b{font-size:36px}.health small{color:#999;display:block;margin-top:6px}
+h2{margin:4px 0 14px;font-size:24px}
+nav{position:fixed;left:0;right:0;bottom:0;background:#fff;display:flex;padding:10px 8px 18px;box-shadow:0 -4px 20px rgba(0,0,0,.06)}
+nav a{flex:1;text-align:center;text-decoration:none;color:#aaa;font-size:14px;font-weight:700;padding:8px}
+nav a.active{color:#00bfa6}nav span{display:block;font-size:24px;margin-bottom:2px}
+</style>
 
+<div class="top">
+  <div class="logo">NIX <span>364</span></div>
+  <button id="btn">⌚ Connect</button>
+</div>
+
+<div class="card ringwrap">
+  <svg class="ring" viewBox="0 0 160 160">
+    <circle cx="80" cy="80" r="68" fill="none" stroke="#dbe4ff" stroke-width="13"/>
+    <circle cx="80" cy="80" r="52" fill="none" stroke="#ffd9d2" stroke-width="13"/>
+    <circle cx="80" cy="80" r="36" fill="none" stroke="#d3f2d8" stroke-width="13"/>
+    <circle id="rSteps" cx="80" cy="80" r="68" fill="none" stroke="#7d9bff" stroke-width="13" stroke-linecap="round" stroke-dasharray="427" stroke-dashoffset="427" transform="rotate(-90 80 80)"/>
+    <circle id="rKcal" cx="80" cy="80" r="52" fill="none" stroke="#ff9a8a" stroke-width="13" stroke-linecap="round" stroke-dasharray="327" stroke-dashoffset="327" transform="rotate(-90 80 80)"/>
+    <circle id="rKm" cx="80" cy="80" r="36" fill="none" stroke="#7ed491" stroke-width="13" stroke-linecap="round" stroke-dasharray="226" stroke-dashoffset="226" transform="rotate(-90 80 80)"/>
+  </svg>
+  <div class="legend">
+    <div class="leg"><div class="dot" style="background:#7d9bff">👣</div><div><b id="steps">0</b><small>Langkah</small></div></div>
+    <div class="leg"><div class="dot" style="background:#ff8a75">🔥</div><div><b id="kcalDay">0</b><small>Kalori</small></div></div>
+    <div class="leg"><div class="dot" style="background:#5cc46a">⌁</div><div><b id="kmDay">0</b><small>km</small></div></div>
+  </div>
+</div>
+
+<h2>Kesehatan</h2>
+<div class="grid">
+  <div class="health"><h4>Detak Jantung</h4><b id="hrNow">-</b> bpm<small>Belum ada catatan</small></div>
+  <div class="health"><h4>Tidur</h4><b id="sleep">-</b><small>Tidak ada catatan</small></div>
+  <div class="health"><h4>Berat</h4><b id="weight">-</b><small>Tidak ada catatan</small></div>
+  <div class="health"><h4>SpO₂</h4><b id="spo2">-</b> %<small>Belum ada catatan</small></div>
+  <div class="health"><h4>Stres</h4><b id="stress">-</b><small>Belum ada catatan</small></div>
+  <div class="health"><h4>Baterai Jam</h4><b id="batt">-</b> %<small id="devName">Belum connect</small></div>
+</div>
+
+<nav>
+  <a class="active" href="index.html"><span>💚</span>Kesehatan</a>
+  <a href="olahraga.html"><span>👟</span>Olahraga</a>
+  <a href="profil.html"><span>👤</span>Profil</a>
+</nav>
+
+<script>
+const SVC='c2e6ffb0-e966-1000-8000-bef9c223df6a';
+const U=n=>'c2e6ff'+n+'-e966-1000-8000-bef9c223df6a';
+const $=id=>document.getElementById(id);
+let atTx,bgTx,buf=[];
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function frame(a,b){
+  const p=new Uint8Array(20);
+  p.set([0xff,0xff,0x42,0x47,0x01,0x00,a,b]);
+  let s=0;for(let i=0;i<18;i++)s+=p[i];
+  const c=(~s)&0xffff;p[18]=c>>8;p[19]=c&0xff;
+  return p;
+}
+async function sendAT(cmd){
+  await atTx.writeValueWithoutResponse(new TextEncoder().encode(cmd+"\0"));
+  await sleep(500);
+}
+function setRing(id,pct,total){$(id).style.strokeDashoffset=total*(1-Math.min(pct,1));}
+function setDay(steps,kcal,km){
+  $('steps').textContent=steps;$('kcalDay').textContent=kcal;$('kmDay').textContent=km;
+  setRing('rSteps',steps/8000,427);setRing('rKcal',kcal/500,327);setRing('rKm',km/5,226);
+}
+$('btn').onclick=async()=>{
+ try{
+  const device=await navigator.bluetooth.requestDevice({
+    filters:[{namePrefix:'Nix'}],optionalServices:[SVC]});
+  const server=await device.gatt.connect();
+  const s=await server.getPrimaryService(SVC);
+  atTx=await s.getCharacteristic(U('b3'));
+  bgTx=await s.getCharacteristic(U('b1'));
+  const atRx=await s.getCharacteristic(U('b4'));
+  const bgRx=await s.getCharacteristic(U('b2'));
+  await atRx.startNotifications();await bgRx.startNotifications();
+  bgRx.addEventListener('characteristicvaluechanged',e=>{
+    const v=new Uint8Array(e.target.value.buffer,e.target.value.byteOffset,e.target.value.byteLength);
+    for(const x of v)buf.push(x);
+  });
+  await sendAT('AT+SPS:AND');await sendAT('AT+MTU:512');
+  $('devName').textContent=device.name;
+  $('btn').textContent='⌚ ON';
+  for(const [a,b] of [[1,1],[1,2],[1,3],[1,4],[2,0],[2,1],[2,4]]){
+    await bgTx.writeValueWithoutResponse(frame(a,b));
+    await sleep(3000);
+  }
+  localStorage.setItem('nix364_raw',JSON.stringify(buf));
+  alert('Data masuk: '+buf.length+' byte');
+ }catch(e){alert('ERROR: '+e.message);}
+};
+setDay(0,0,0);
+</script>
