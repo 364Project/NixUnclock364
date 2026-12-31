@@ -19,7 +19,7 @@ main{padding:0 14px;display:grid;gap:14px;max-width:760px;margin:auto}
 .status{font-size:14px;opacity:.85;margin-top:10px;word-break:break-word}
 .act{background:#e2f1e5;border-radius:14px;padding:14px;margin-bottom:12px}
 .act h3{margin:0 0 6px;font-size:18px}.act p{margin:3px 0;font-size:14px}
-#log{background:#0b1f16;color:#b7ffce;border-radius:14px;padding:14px;height:240px;overflow:auto;font:12px/1.5 monospace;white-space:pre-wrap;word-break:break-all}
+#log{background:#0b1f16;color:#b7ffce;border-radius:14px;padding:14px;height:300px;overflow:auto;font:12px/1.5 monospace;white-space:pre-wrap;word-break:break-all}
 nav{position:fixed;left:0;right:0;bottom:0;background:#fff;display:grid;grid-template-columns:repeat(5,1fr);padding:10px 4px calc(10px + env(safe-area-inset-bottom));box-shadow:0 -2px 14px #0003;text-align:center;font-size:12px}
 nav a{color:#234;text-decoration:none}nav a.on{color:#064e33;font-weight:900;background:#e2f1e5;border-radius:10px;padding:4px 0}
 </style>
@@ -45,7 +45,7 @@ nav a{color:#234;text-decoration:none}nav a.on{color:#064e33;font-weight:900;bac
   </section>
   <section class="card">
     <h2>Log</h2>
-    <div id="log">Siap nix.html v2.2
+    <div id="log">Siap nix.html v2.3
 </div>
     <div style="height:10px"></div>
     <div class="row">
@@ -63,17 +63,19 @@ nav a{color:#234;text-decoration:none}nav a.on{color:#064e33;font-weight:900;bac
 </nav>
 <script>
 const $=id=>document.getElementById(id), logEl=$('log');
-let writeChars=[], stream=[], activities=[];
+let writeChar=null, stream=[], activities=[];
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function log(s){logEl.textContent+=s+"\n";logEl.scrollTop=logEl.scrollHeight}
+function hex(b){return [...b].map(x=>x.toString(16).padStart(2,'0')).join(' ')}
 
-// UUID asli Nix Chron dari nRF Connect
 const SVC='c2e6ffb0-e966-1000-8000-bef9c223df6a';
+const WRITE='c2e6ffb1-e966-1000-8000-bef9c223df6a';
+const NOTIFY='c2e6ffb2-e966-1000-8000-bef9c223df6a';
 
 $('btnConnect').onclick=async()=>{
  try{
   if(!navigator.bluetooth) throw Error('Pakai Chrome Android ya bro.');
-  log('Mencari jam... (v2.2 UUID Nix)');
+  log('Mencari jam... (v2.3)');
   const device=await navigator.bluetooth.requestDevice({
     acceptAllDevices:true, optionalServices:[SVC]});
   log('Ketemu: '+(device.name||'(tanpa nama)'));
@@ -83,57 +85,40 @@ $('btnConnect').onclick=async()=>{
   $('badge').textContent='Online';
   $('status').textContent='Connect ke '+(device.name||'jam Nix');
   const svc=await server.getPrimaryService(SVC);
-  log('Service Nix kebuka!');
-  writeChars=[];
-  for(const c of await svc.getCharacteristics()){
-    const w=!!(c.properties.write||c.properties.writeWithoutResponse);
-    const n=!!c.properties.notify;
-    log('  char '+c.uuid.slice(4,8)+' write='+w+' notify='+n);
-    if(w) writeChars.push(c);
-    if(n){
-      await c.startNotifications();
-      c.addEventListener('characteristicvaluechanged',e=>{
-        const b=new Uint8Array(e.target.value.buffer);
-        for(const x of b) stream.push(x);
-        log('<< dari '+c.uuid.slice(4,8)+' len='+b.length+' hex='+
-            [...b].map(x=>x.toString(16).padStart(2,'0')).join(' '));
-    }
-  log('Jalur write: '+writeChars.map(c=>c.uuid.slice(4,8)).join(', '));
-  $('btnScan').disabled=!writeChars.length;
+  writeChar=await svc.getCharacteristic(WRITE);
+  const notify=await svc.getCharacteristic(NOTIFY);
+  await notify.startNotifications();
+  notify.addEventListener('characteristicvaluechanged',e=>{
+    const b=new Uint8Array(e.target.value.buffer);
+    for(const x of b) stream.push(x);
+    log('<< len='+b.length+' hex='+hex(b));
+  });
+  log('Jalur ffb1 -> ffb2 siap!');
+  $('btnScan').disabled=false;
  }catch(e){log('ERROR: '+e.message)}
 };
 
-async function sendBG(ch,a,b){
-  log('>> BG '+a+' '+b+' ke '+ch.uuid.slice(4,8));
+async function sendBG(a,b){
+  log('>> BG '+a+' '+b);
   const d=new Uint8Array([a,b]);
-  if(ch.properties.writeWithoutResponse)
-    await ch.writeValueWithoutResponse(d);
-  else await ch.writeValue(d);
-}
-async function waitQuiet(maxSec){
-  let last=stream.length,quiet=0;
-  for(let t=0;t<maxSec;t++){
-    await sleep(1000);
-    if(stream.length===last){quiet++;if(quiet>=4)break}
-    else{quiet=0;last=stream.length;
-      $('scanStatus').textContent='Menerima data... '+stream.length+' byte'}
-  }
+  if(writeChar.properties.writeWithoutResponse)
+    await writeChar.writeValueWithoutResponse(d);
+  else await writeChar.writeValue(d);
 }
 
 $('btnScan').onclick=async()=>{
-  activities=[];$('acts').innerHTML='';
+  stream=[];activities=[];$('acts').innerHTML='';
   $('btnScan').disabled=true;
-  for(const ch of writeChars){
-    stream=[];
-    log('=== COBA JALUR '+ch.uuid.slice(4,8)+' ===');
-    try{
-      await sendBG(ch,1,2); await sleep(1200);
-      await sendBG(ch,1,3); await sleep(1200);
-      await sendBG(ch,2,2);
-    }catch(e){log('gagal kirim: '+e.message);continue}
-    await waitQuiet(180);
-    log('Jalur '+ch.uuid.slice(4,8)+' dapat '+stream.length+' byte');
-    if(stream.length>1000) break;
+  log('=== SCAN MULAI ===');
+  await sendBG(1,2); await sleep(2000);
+  await sendBG(1,3); await sleep(2000);
+  await sendBG(2,2);
+  let last=0,quiet=0;
+  for(let t=0;t<180;t++){
+    await sleep(1000);
+    if(stream.length===last){quiet++;if(quiet>=4&&stream.length>0)break}
+    else{quiet=0;last=stream.length;
+      $('scanStatus').textContent='Menerima data... '+stream.length+' byte'}
   }
   log('=== SCAN SELESAI, total '+stream.length+' byte ===');
   parseStream();
