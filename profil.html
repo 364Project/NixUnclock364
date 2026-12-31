@@ -1,0 +1,108 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Profil | NIX 364</title>
+<style>
+*{box-sizing:border-box}
+body{font-family:system-ui;margin:0;padding:20px 16px 110px;background:#eef7f6;color:#222}
+.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
+.logo{font-size:30px;font-weight:900;letter-spacing:-1px}.logo span{color:#00bfa6}
+button{width:100%;padding:16px;margin:6px 0;font-size:16px;font-weight:800;border:0;border-radius:18px;background:#00bfa6;color:#fff}
+#btn{width:auto;padding:12px 18px;font-size:14px}
+.ghost{background:#e6f2f1;color:#00897b}
+.card{background:#fff;border-radius:26px;padding:20px;margin:14px 0;box-shadow:0 4px 20px rgba(0,0,0,.04)}
+h2{margin:4px 0 14px;font-size:24px}
+pre{white-space:pre-wrap;word-break:break-all;font-size:11px;color:#888;max-height:300px;overflow:auto}
+.row{display:flex;justify-content:space-between;padding:14px 0;border-bottom:1px solid #f0f0f0}
+.row:last-child{border:0}.row small{color:#999}
+nav{position:fixed;left:0;right:0;bottom:0;background:#fff;display:flex;padding:10px 8px 18px;box-shadow:0 -4px 20px rgba(0,0,0,.06)}
+nav a{flex:1;text-align:center;text-decoration:none;color:#aaa;font-size:14px;font-weight:700;padding:8px}
+nav a.active{color:#00bfa6}nav span{display:block;font-size:24px;margin-bottom:2px}
+</style>
+
+<div class="top">
+  <div class="logo">NIX <span>364</span></div>
+  <button id="btn">⌚ Connect</button>
+</div>
+
+<h2>Profil</h2>
+<div class="card">
+  <div class="row"><span>Perangkat</span><small id="pDev">Nix Chron</small></div>
+  <div class="row"><span>Status</span><small id="st">Belum connect</small></div>
+  <div class="row"><span>Data masuk</span><small id="bytes">0 B</small></div>
+  <div class="row"><span>Aplikasi</span><small>NIX 364</small></div>
+</div>
+
+<div class="card">
+  <button class="ghost" id="dump">Dump Full Sekali Tap</button>
+  <button class="ghost" id="dlLog">Download Log</button>
+  <pre id="log">Siap.</pre>
+</div>
+
+<nav>
+  <a href="index.html"><span>💚</span>Kesehatan</a>
+  <a href="olahraga.html"><span>👟</span>Olahraga</a>
+  <a class="active" href="profil.html"><span>👤</span>Profil</a>
+</nav>
+
+<script>
+const SVC='c2e6ffb0-e966-1000-8000-bef9c223df6a';
+const U=n=>'c2e6ff'+n+'-e966-1000-8000-bef9c223df6a';
+const $=id=>document.getElementById(id);
+let atTx,bgTx,buf=[];
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function log(s){$('log').textContent+="\n"+s;$('log').scrollTop=999999;}
+const hex=v=>[...v].map(x=>x.toString(16).padStart(2,'0')).join(' ');
+function frame(a,b){
+  const p=new Uint8Array(20);
+  p.set([0xff,0xff,0x42,0x47,0x01,0x00,a,b]);
+  let s=0;for(let i=0;i<18;i++)s+=p[i];
+  const c=(~s)&0xffff;p[18]=c>>8;p[19]=c&0xff;
+  return p;
+}
+async function sendAT(cmd){
+  await atTx.writeValueWithoutResponse(new TextEncoder().encode(cmd+"\0"));
+  await sleep(500);
+}
+$('btn').onclick=async()=>{
+ try{
+  $('st').textContent='Menghubungkan...';
+  const device=await navigator.bluetooth.requestDevice({
+    filters:[{namePrefix:'Nix'}],optionalServices:[SVC]});
+  const server=await device.gatt.connect();
+  const s=await server.getPrimaryService(SVC);
+  atTx=await s.getCharacteristic(U('b3'));
+  bgTx=await s.getCharacteristic(U('b1'));
+  const atRx=await s.getCharacteristic(U('b4'));
+  const bgRx=await s.getCharacteristic(U('b2'));
+  await atRx.startNotifications();await bgRx.startNotifications();
+  bgRx.addEventListener('characteristicvaluechanged',e=>{
+    const v=new Uint8Array(e.target.value.buffer,e.target.value.byteOffset,e.target.value.byteLength);
+    for(const x of v)buf.push(x);
+    $('bytes').textContent=buf.length+' B';
+  });
+  await sendAT('AT+SPS:AND');await sendAT('AT+MTU:512');
+  $('st').textContent='Connected';
+  $('pDev').textContent=device.name;
+  $('btn').textContent='⌚ ON';
+  log('Connect: '+device.name);
+ }catch(e){$('st').textContent='Error';log('ERROR: '+e.message);}
+};
+$('dump').onclick=async()=>{
+  if(!bgTx)return log('Connect dulu bro');
+  log('=== DUMP FULL ===');
+  for(let a=0;a<=3;a++)for(let b=0;b<=6;b++){
+    const before=buf.length;
+    await bgTx.writeValueWithoutResponse(frame(a,b));
+    await sleep(2500);
+    const chunk=buf.slice(before);
+    log('BG '+a+' '+b+': '+chunk.length+'b '+hex(chunk.slice(0,48)));
+  }
+  log('=== DUMP SELESAI ===');
+};
+$('dlLog').onclick=()=>{
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([$('log').textContent],{type:'text/plain'}));
+  a.download='nix364-log.txt';a.click();
+};
+</script>
