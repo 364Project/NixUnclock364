@@ -1,237 +1,55 @@
-<!DOCTYPE html>
-<html lang="id">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MOVE NIX 364</title>
-<style>
-*{box-sizing:border-box;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-body{margin:0;background:#063d2a;color:#10231a;padding-bottom:86px}
-header{display:flex;align-items:center;gap:12px;padding:16px;color:#fff}
-.logo{width:52px;height:52px;background:#000;color:#fff;font-weight:900;font-size:24px;display:grid;place-items:center;border-radius:6px;line-height:.85;text-align:center}
-header h1{margin:0;font-size:22px}header p{margin:2px 0 0;opacity:.9;font-size:14px}
-.badge{margin-left:auto;background:#ffd400;color:#111;font-weight:800;padding:7px 14px;border-radius:99px;font-size:14px}
-main{padding:0 14px;display:grid;gap:14px;max-width:760px;margin:auto}
-.card{background:#fff;border-radius:18px;padding:18px}.card h2{margin:0 0 14px;font-size:20px}
-.btn{width:100%;border:0;border-radius:12px;padding:15px;font-size:16px;font-weight:800;cursor:pointer;background:#e2f1e5;color:#063d2a}
-.btn.primary{background:#064e33;color:#fff}.btn.yellow{background:#ffd400;color:#111}.btn.red{background:#e53935;color:#fff}
-.btn:disabled{opacity:.45}.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.status{font-size:14px;opacity:.85;margin-top:10px;word-break:break-word}
-.act{background:#e2f1e5;border-radius:14px;padding:14px;margin-bottom:12px}
-.act h3{margin:0 0 6px;font-size:18px}.act p{margin:3px 0;font-size:14px}
-#log{background:#0b1f16;color:#b7ffce;border-radius:14px;padding:14px;height:220px;overflow:auto;font:12px/1.5 monospace;white-space:pre-wrap;word-break:break-all}
-nav{position:fixed;left:0;right:0;bottom:0;background:#fff;display:grid;grid-template-columns:repeat(5,1fr);padding:10px 4px calc(10px + env(safe-area-inset-bottom));box-shadow:0 -2px 14px #0003;text-align:center;font-size:12px}
-nav a{color:#234;text-decoration:none}nav a.on{color:#064e33;font-weight:900;background:#e2f1e5;border-radius:10px;padding:4px 0}
-</style>
-</head>
-<body>
-<header>
-  <div class="logo">36<br>4</div>
-  <div><h1>MOVE NIX 364</h1><p>Scan & sinkron jam Nix</p></div>
-  <div class="badge" id="badge">Offline</div>
-</header>
-<main>
-  <section class="card">
-    <h2>Jam Nix</h2>
-    <button class="btn primary" id="btnConnect">⌚ Connect Jam</button>
-    <div class="status" id="status">Belum connect. Tutup OnWear dulu biar nggak rebutan Bluetooth.</div>
-  </section>
-  <section class="card">
-    <h2>Riwayat & GPX</h2>
-    <button class="btn primary" id="btnScan" disabled>Scan Riwayat + GPX</button>
-    <div class="status" id="scanStatus">Scan bisa 1-2 menit, jangan tutup halaman ini.</div>
-    <div style="height:12px"></div>
-    <div id="acts"></div>
-  </section>
-  <section class="card">
-    <h2>Log</h2>
-    <div id="log">Siap nix.html v2
-</div>
-    <div style="height:10px"></div>
-    <div class="row">
-      <button class="btn" id="btnCopy">Copy Log</button>
-      <button class="btn red" id="btnClear">Bersihkan</button>
-    </div>
-  </section>
-</main>
-<nav>
-  <a href="index.html">🏠<br>Beranda</a>
-  <a href="index.html">📊<br>Riwayat</a>
-  <a class="on" href="nix.html">⌚<br>Nix</a>
-  <a href="index.html">📷<br>Studio Foto</a>
-  <a href="index.html">🎥<br>Video</a>
-</nav>
-<script>
-const $=id=>document.getElementById(id), logEl=$('log');
-let writeChar=null, stream=[], activities=[];
-const SERVICES=[0xfff0,0xffe0,0xff00,0x1800,0x1801,0x180a,0x180d,0x180f,0x1814,
- '0000fff0-0000-1000-8000-00805f9b34fb','6e400001-b5a3-f393-e0a9-e50e24dcca9e'];
-const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-function log(s){logEl.textContent+=s+"\n";logEl.scrollTop=logEl.scrollHeight}
+// v2.1: brute-force semua service 16-bit calon jam China
+const SERVICES=[];
+for(let i=0x1800;i<=0x18ff;i++) SERVICES.push(i);
+for(let i=0xa000;i<=0xffff;i++) SERVICES.push(i);
+SERVICES.push(
+ '6e400001-b5a3-f393-e0a9-e50e24dcca9e', // Nordic UART
+ '49535343-fe7d-4ae5-8fa9-9fafd205e455', // ISSC
+ '00010203-0405-0607-0809-0a0b0c0d1912', // DaFit
+ 'f000ffc0-0451-4000-b000-000000000000', // TI
+ '0000d0ff-3c17-d293-8e48-14fe2e4da212'  // Realtek OTA
+);
 
 $('btnConnect').onclick=async()=>{
  try{
   if(!navigator.bluetooth) throw Error('Pakai Chrome Android ya bro.');
-  log('Mencari jam...');
-  const device=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:SERVICES});
+  log('Mencari jam... (v2.1 brute UUID)');
+  const device=await navigator.bluetooth.requestDevice({
+    acceptAllDevices:true, optionalServices:SERVICES});
   log('Ketemu: '+(device.name||'(tanpa nama)'));
-  device.addEventListener('gattserverdisconnected',()=>{$('badge').textContent='Offline';log('Jam terputus.')});
+  device.addEventListener('gattserverdisconnected',
+    ()=>{$('badge').textContent='Offline';log('Jam terputus.')});
   const server=await device.gatt.connect();
   $('badge').textContent='Online';
   $('status').textContent='Connect ke '+(device.name||'jam Nix');
-  for(const s of SERVICES){
-    try{
-      const svc=await server.getPrimaryService(s);
-      for(const c of await svc.getCharacteristics()){
-        log('char '+c.uuid+' write='+!!(c.properties.write||c.properties.writeWithoutResponse)+' notify='+!!c.properties.notify);
-        if(!writeChar&&(c.properties.write||c.properties.writeWithoutResponse)) writeChar=c;
-        if(c.properties.notify){await c.startNotifications();
-          c.addEventListener('characteristicvaluechanged',e=>{
-            const b=new Uint8Array(e.target.value.buffer);
-            for(const x of b) stream.push(x);
-            log('<< len='+b.length+' total stream='+stream.length);
-          });}
+
+  const services=await server.getPrimaryServices();
+  log('Service ketemu: '+services.length);
+  let notifyFound=false;
+  for(const svc of services){
+    log('SERVICE '+svc.uuid);
+    for(const c of await svc.getCharacteristics()){
+      const w=!!(c.properties.write||c.properties.writeWithoutResponse);
+      const n=!!c.properties.notify;
+      log('  char '+c.uuid+' write='+w+' notify='+n);
+      // abaikan service standar 1800/1801/180a, itu bukan jalur data
+      const std=/0000180[01a]-/.test(svc.uuid);
+      if(!std&&w&&!writeChar) writeChar=c;
+      if(n){
+        notifyFound=true;
+        await c.startNotifications();
+        c.addEventListener('characteristicvaluechanged',e=>{
+          const b=new Uint8Array(e.target.value.buffer);
+          for(const x of b) stream.push(x);
+          log('<< len='+b.length+' total stream='+stream.length);
+        });
       }
-    }catch(e){}
+    }
   }
-  if(!writeChar) log('PERINGATAN: characteristic tulis tidak ketemu, kirim log ini.');
-  $('btnScan').disabled=!writeChar;
+  if(!writeChar||!notifyFound)
+    log('⚠️ Jalur data belum ketemu. Copy log ini kirim ke saya.');
+  else
+    log('✅ Jalur data ketemu, siap scan!');
+  $('btnScan').disabled=!(writeChar&&notifyFound);
  }catch(e){log('ERROR: '+e.message)}
 };
-
-async function sendBG(a,b){
-  log('>> BG '+a+' '+b);
-  const d=new Uint8Array([a,b]);
-  if(writeChar.properties.writeWithoutResponse) await writeChar.writeValueWithoutResponse(d);
-  else await writeChar.writeValue(d);
-}
-
-$('btnScan').onclick=async()=>{
-  stream=[];activities=[];$('acts').innerHTML='';
-  $('btnScan').disabled=true;
-  log('=== SCAN MULAI ===');
-  await sendBG(1,2); await sleep(1500);
-  await sendBG(1,3); await sleep(1500);
-  await sendBG(2,2);
-  // tunggu stream berhenti nambah 4 detik, maks 3 menit
-  let last=0,quiet=0;
-  for(let t=0;t<180;t++){
-    await sleep(1000);
-    if(stream.length===last){quiet++;if(quiet>=4&&stream.length>0)break}
-    else{quiet=0;last=stream.length;$('scanStatus').textContent='Menerima data... '+stream.length+' byte'}
-  }
-  log('=== SCAN SELESAI, total '+stream.length+' byte ===');
-  parseStream();
-  $('btnScan').disabled=false;
-};
-
-function parseStream(){
-  const b=new Uint8Array(stream);
-  const dv=new DataView(b.buffer);
-  const byKey={}; let cur=null;
-  for(let i=0;i+20<=b.length;i++){
-    // header aktivitas: tsSegmen, tsAktivitas, 02 00 3c 00 0c 00 05
-    const ts1=dv.getUint32(i,true), ts2=dv.getUint32(i+4,true);
-    if(ts1>1700000000&&ts1<1900000000&&ts2>1700000000&&ts2<1900000000
-       &&b[i+8]===2&&b[i+10]===0x3c&&b[i+12]===0x0c&&b[i+14]===5){
-      if(!byKey[ts2]){byKey[ts2]={key:ts2,start:ts2,points:[],hrs:[]};activities.push(byKey[ts2])}
-      cur=byKey[ts2]; i+=19; continue;
-    }
-    // titik GPX 12 byte: lon, lat, 00, 01, HR, 00
-    if(i+12<=b.length){
-      const lon=dv.getFloat32(i,true), lat=dv.getFloat32(i+4,true);
-      if(lat>-11&&lat<6&&lon>95&&lon<141&&b[i+8]===0&&b[i+9]===1&&b[i+11]===0){
-        if(!cur){cur={key:0,start:Math.floor(Date.now()/1000),points:[],hrs:[]};activities.push(cur)}
-        const hr=b[i+10];
-        if(hr>=30&&hr<=220) cur.hrs.push(hr);
-        const last=cur.points[cur.points.length-1];
-        if(!last||Math.abs(last.lat-lat)>1e-7||Math.abs(last.lon-lon)>1e-7)
-          cur.points.push({lat,lon,hr});
-        i+=11; continue;
-      }
-    }
-  }
-  activities=activities.filter(a=>a.points.length>5);
-  activities.sort((x,y)=>y.start-x.start);
-  log('Aktivitas ketemu: '+activities.length);
-  renderActs();
-}
-
-function distKm(pts){
-  let d=0;const R=6371;
-  for(let i=1;i<pts.length;i++){
-    const a=pts[i-1],c=pts[i];
-    const dLat=(c.lat-a.lat)*Math.PI/180,dLon=(c.lon-a.lon)*Math.PI/180;
-    const h=Math.sin(dLat/2)**2+Math.cos(a.lat*Math.PI/180)*Math.cos(c.lat*Math.PI/180)*Math.sin(dLon/2)**2;
-    d+=2*R*Math.asin(Math.sqrt(h));
-  } return d;
-}
-function fmtDur(s){const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;
-  return [h,m,x].map(v=>String(v).padStart(2,'0')).join(':')}
-
-function renderActs(){
-  const box=$('acts');box.innerHTML='';
-  if(!activities.length){
-    $('scanStatus').textContent='Belum ketemu aktivitas. Copy log-nya kirim ke saya.';
-    return;
-  }
-  $('scanStatus').textContent='Ketemu '+activities.length+' aktivitas. Pilih yang mau disimpan.';
-  activities.forEach((a,idx)=>{
-    a.distanceKm=distKm(a.points);
-    a.durationSec=a.hrs.length; // asumsi 1 titik HR per detik
-    a.avgHr=a.hrs.length?Math.round(a.hrs.reduce((s,v)=>s+v,0)/a.hrs.length):0;
-    a.maxHr=a.hrs.length?Math.max(...a.hrs):0;
-    a.minHr=a.hrs.length?Math.min(...a.hrs):0;
-    const when=new Date(a.start*1000).toLocaleString('id-ID');
-    log('🚴 '+when+' | '+a.distanceKm.toFixed(2)+' km | '+a.points.length+' titik | HR avg '+a.avgHr+' max '+a.maxHr);
-    const div=document.createElement('div');div.className='act';
-    div.innerHTML=`<h3>🚴 ${when}</h3>
-      <p><b>${a.distanceKm.toFixed(2)} km</b> · ${fmtDur(a.durationSec)} · ${a.points.length} titik GPX</p>
-      <p>HR avg ${a.avgHr} · max ${a.maxHr} · min ${a.minHr}</p>
-      <div class="row" style="margin-top:10px">
-        <button class="btn yellow" data-save="${idx}">Simpan ke Riwayat</button>
-        <button class="btn" data-gpx="${idx}">Download GPX</button>
-      </div>`;
-    box.appendChild(div);
-  });
-  box.querySelectorAll('[data-save]').forEach(btn=>btn.onclick=()=>saveAct(+btn.dataset.save));
-  box.querySelectorAll('[data-gpx]').forEach(btn=>btn.onclick=()=>downloadGpx(+btn.dataset.gpx));
-}
-
-function makeGPX(a){
-  const pts=a.points.map((p,i)=>{
-    const t=new Date((a.start+i)*1000).toISOString();
-    return `    <trkpt lat="${p.lat}" lon="${p.lon}"><time>${t}</time></trkpt>`;
-  }).join('\n');
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="MOVE NIX 364" xmlns="http://www.topografix.com/GPX/1/1">\n <trk><name>Sepeda Nix</name><trkseg>\n${pts}\n </trkseg></trk>\n</gpx>`;
-}
-function downloadGpx(idx){
-  const a=activities[idx],el=document.createElement('a');
-  el.href=URL.createObjectURL(new Blob([makeGPX(a)],{type:'application/gpx+xml'}));
-  el.download='nix-'+a.start+'.gpx';el.click();
-}
-function saveAct(idx){
-  const a=activities[idx];
-  const act={id:a.start,source:'nix',type:'sepeda',
-    date:new Date(a.start*1000).toISOString(),
-    distanceKm:+a.distanceKm.toFixed(2),durationSec:a.durationSec,
-    avgHr:a.avgHr,maxHr:a.maxHr,minHr:a.minHr,
-    points:a.points.map(p=>[p.lat,p.lon]),gpx:makeGPX(a)};
-  let key=null;
-  for(let i=0;i<localStorage.length;i++){
-    const k=localStorage.key(i);
-    try{const v=JSON.parse(localStorage.getItem(k));
-      if(Array.isArray(v)&&!v.some(x=>x&&x.id===act.id)){
-        v.push(act);localStorage.setItem(k,JSON.stringify(v));key=k;break}
-      if(Array.isArray(v)&&v.some(x=>x&&x.id===act.id)){key=k+' (sudah ada)';break}
-    }catch(e){}
-  }
-  if(!key){localStorage.setItem('move364_nix_activities',JSON.stringify([act]));key='move364_nix_activities'}
-  log('Tersimpan ke: '+key);
-  $('scanStatus').textContent='Tersimpan. Cek Riwayat, kalau belum muncul pakai Download GPX lalu Import GPX.';
-}
-$('btnCopy').onclick=()=>navigator.clipboard.writeText(logEl.textContent);
-$('btnClear').onclick=()=>logEl.textContent='';
-</script>
-</body>
-</html>
