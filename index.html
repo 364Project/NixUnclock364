@@ -8,23 +8,23 @@
 *{box-sizing:border-box;font-family:system-ui,sans-serif}
 body{margin:0;background:#063d2a;padding:14px}
 h1{color:#fff;font-size:20px}
-.card{background:#fff;border-radius:18px;padding:18px;margin-bottom:14px}
+.card{background:#fff;border-radius:18px;padding:18px}
 .btn{width:100%;border:0;border-radius:12px;padding:15px;font-size:16px;font-weight:800;background:#064e33;color:#fff;margin-bottom:10px}
 .btn:disabled{opacity:.45}
 #log{background:#0b1f16;color:#b7ffce;border-radius:14px;padding:14px;height:420px;overflow:auto;font:12px/1.5 monospace;white-space:pre-wrap;word-break:break-all}
 </style>
 </head>
 <body>
-<h1>⌚ MOVE NIX 364 v2.4 diagnosa</h1>
+<h1>⌚ MOVE NIX 364 v2.5 sapu BG</h1>
 <div class="card">
 <button class="btn" id="btnConnect">Connect Jam</button>
-<button class="btn" id="btnProbe" disabled>Tes Protokol BG</button>
-<div id="log">Siap nix.html v2.4
+<button class="btn" id="btnProbe" disabled>Sapu Perintah BG</button>
+<div id="log">Siap nix.html v2.5
 </div>
 </div>
 <script>
 const $=id=>document.getElementById(id),logEl=$('log');
-let writeChar=null;
+let writeChar=null,lastLabel='-',hits=0;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function log(s){logEl.textContent+=s+"\n";logEl.scrollTop=logEl.scrollHeight}
 function hex(b){return [...b].map(x=>x.toString(16).padStart(2,'0')).join(' ')}
@@ -45,37 +45,48 @@ $('btnConnect').onclick=async()=>{
   await n.startNotifications();
   n.addEventListener('characteristicvaluechanged',e=>{
     const b=new Uint8Array(e.target.value.buffer);
-    log('<< len='+b.length+' '+hex(b));
+    const payload=[...b.slice(7,18)].some(x=>x!==0);
+    if(b.length!==20||b[6]!==0x70||payload){
+      hits++;
+      log('★ '+lastLabel+' << len='+b.length+' '+hex(b));
+    }
   });
-  log('Connect! Dengerin 5 detik tanpa kirim apa-apa...');
+  log('Connect! Tap Sapu Perintah BG.');
   $('btnProbe').disabled=false;
-  await sleep(5000);
-  log('(selesai dengerin, sekarang tap Tes Protokol BG)');
  }catch(e){log('ERROR: '+e.message)}
 };
+function frame(a,b,payload){
+  const f=new Array(20).fill(0);
+  f[0]=0xff;f[1]=0xff;f[2]=0x42;f[3]=0x47;f[4]=a;f[5]=b;
+  if(payload)payload.forEach((v,i)=>f[6+i]=v);
+  let sum=0;for(let i=0;i<18;i++)sum+=f[i];
+  const c=(0xffff-sum)&0xffff;
+  f[18]=c>>8;f[19]=c&0xff;
+  return f;
+}
 async function send(label,arr){
-  log('>> '+label+': '+hex(arr));
+  lastLabel=label;
   const d=new Uint8Array(arr);
   if(writeChar.properties.writeWithoutResponse)
     await writeChar.writeValueWithoutResponse(d);
   else await writeChar.writeValue(d);
-  await sleep(3000);
-}
-function frame(a,b){
-  const f=new Array(20).fill(0);
-  f[0]=0xff;f[1]=0xff;f[2]=0x42;f[3]=0x47;f[4]=a;f[5]=b;
-  return f;
+  await sleep(700);
 }
 $('btnProbe').onclick=async()=>{
-  $('btnProbe').disabled=true;
-  await send('A echo persis balasan jam',
-    [0xff,0xff,0x42,0x47,1,0,0x40,0,0,0,0,0,0,0,0,0,0,0,0xfd,0x37]);
-  await send('B frame BG 1 2',frame(1,2));
-  await send('C frame BG 1 3',frame(1,3));
-  await send('D frame BG 2 2',frame(2,2));
-  await send('E frame BG 1 0 len40',
-    [0xff,0xff,0x42,0x47,1,0,0x40,0,0,0,0,0,0,0,0,0,0,0,0,0]);
-  log('=== TES SELESAI, copy log kirim ke saya ===');
+  $('btnProbe').disabled=true;hits=0;
+  log('=== SAPU MULAI, yang kosong nggak dilog ===');
+  for(let a=0;a<=6;a++)for(let b=0;b<=6;b++){
+    await send('BG '+a+' '+b,frame(a,b));
+  }
+  log('--- sekarang pakai payload timestamp ---');
+  const ts=Math.floor(Date.now()/1000);
+  const p=[ts&255,(ts>>8)&255,(ts>>16)&255,(ts>>24)&255];
+  for(const [a,b] of [[1,2],[1,3],[2,2],[1,0],[2,0],[3,0]]){
+    await send('BG '+a+' '+b+' +ts di byte6',frame(a,b,p));
+    await send('BG '+a+' '+b+' +ts di byte8',
+      frame(a,b,[0,0,...p]));
+  }
+  log('=== SAPU SELESAI, balasan beda: '+hits+' ===');
   $('btnProbe').disabled=false;
 };
 </script>
