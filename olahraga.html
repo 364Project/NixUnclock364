@@ -1,0 +1,109 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Olahraga | NIX 364</title>
+<style>
+*{box-sizing:border-box}
+body{font-family:system-ui;margin:0;padding:20px 16px 110px;background:#eef7f6;color:#222}
+.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
+.logo{font-size:30px;font-weight:900;letter-spacing:-1px}.logo span{color:#00bfa6}
+button{width:100%;padding:16px;margin:6px 0;font-size:16px;font-weight:800;border:0;border-radius:18px;background:#00bfa6;color:#fff}
+.ghost{background:#e6f2f1;color:#00897b}
+.card{background:#fff;border-radius:26px;padding:20px;margin:14px 0;box-shadow:0 4px 20px rgba(0,0,0,.04)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+h2{margin:4px 0 14px;font-size:24px}
+input{width:100%;padding:15px;margin:6px 0;border-radius:16px;border:1px solid #dcebea;background:#f7fbfb;font-size:16px}
+canvas{width:100%;border-radius:20px;display:block}
+nav{position:fixed;left:0;right:0;bottom:0;background:#fff;display:flex;padding:10px 8px 18px;box-shadow:0 -4px 20px rgba(0,0,0,.06)}
+nav a{flex:1;text-align:center;text-decoration:none;color:#aaa;font-size:14px;font-weight:700;padding:8px}
+nav a.active{color:#00bfa6}nav span{display:block;font-size:24px;margin-bottom:2px}
+</style>
+
+<div class="top"><div class="logo">NIX <span>364</span></div></div>
+<h2>Olahraga</h2>
+
+<div class="card">
+  <input id="title" value="Morning Ride">
+  <div class="grid">
+    <div><small>Jarak</small><h2 id="dist">- km</h2></div>
+    <div><small>Durasi</small><h2 id="dur">-</h2></div>
+    <div><small>Kalori</small><h2 id="kcal">-</h2></div>
+    <div><small>Avg HR</small><h2 id="hr">-</h2></div>
+  </div>
+  <input id="kcalIn" type="number" placeholder="Kalori">
+  <input id="hrIn" type="number" placeholder="Avg HR">
+  <button class="ghost" id="gpxBtn">Import GPX</button>
+  <input type="file" id="gpx" accept=".gpx" hidden>
+</div>
+
+<div class="card">
+  <canvas id="cv" width="1080" height="1350"></canvas>
+  <button id="dl">Download Template</button>
+</div>
+
+<nav>
+  <a href="index.html"><span>💚</span>Kesehatan</a>
+  <a class="active" href="olahraga.html"><span>👟</span>Olahraga</a>
+  <a href="profil.html"><span>👤</span>Profil</a>
+</nav>
+
+<script>
+const $=id=>document.getElementById(id);
+let route=[];
+$('gpxBtn').onclick=()=>$('gpx').click();
+$('gpx').onchange=async e=>{
+  const text=await e.target.files[0].text();
+  route=[...text.matchAll(/lat="([\d.-]+)"\s+lon="([\d.-]+)"/g)]
+    .map(m=>[parseFloat(m[1]),parseFloat(m[2])]);
+  const times=[...text.matchAll(/<time>([^<]+)<\/time>/g)].map(m=>new Date(m[1]));
+  let d=0;
+  for(let i=1;i<route.length;i++){
+    const R=6371,p=Math.PI/180;
+    const a=Math.sin((route[i][0]-route[i-1][0])*p/2)**2+
+      Math.cos(route[i-1][0]*p)*Math.cos(route[i][0]*p)*
+      Math.sin((route[i][1]-route[i-1][1])*p/2)**2;
+    d+=2*R*Math.asin(Math.sqrt(a));
+  }
+  $('dist').textContent=d.toFixed(2)+' km';
+  if(times.length>1){
+    const sec=(times[times.length-1]-times[0])/1000;
+    $('dur').textContent=Math.floor(sec/60)+':'+String(Math.floor(sec%60)).padStart(2,'0');
+  }
+  draw();
+};
+function draw(){
+  const x=$('cv').getContext('2d');
+  x.fillStyle='#08080c';x.fillRect(0,0,1080,1350);
+  x.fillStyle='#00bfa6';x.fillRect(0,0,1080,14);
+  x.fillStyle='#fff';x.font='900 64px system-ui';x.fillText('NIX ',70,130);
+  x.fillStyle='#00bfa6';x.fillText('364',270,130);
+  if(route.length>1){
+    const lats=route.map(p=>p[0]),lons=route.map(p=>p[1]);
+    const mnLa=Math.min(...lats),mxLa=Math.max(...lats);
+    const mnLo=Math.min(...lons),mxLo=Math.max(...lons);
+    x.strokeStyle='#00bfa6';x.lineWidth=10;x.lineJoin='round';x.beginPath();
+    route.forEach((p,i)=>{
+      const px=90+(p[1]-mnLo)/((mxLo-mnLo)||1)*900;
+      const py=640-(p[0]-mnLa)/((mxLa-mnLa)||1)*420;
+      i?x.lineTo(px,py):x.moveTo(px,py);
+    });
+    x.stroke();
+  }
+  x.fillStyle='#fff';x.font='800 72px system-ui';
+  x.fillText($('title').value||'Activity',70,810);
+  x.font='900 124px system-ui';x.fillStyle='#00bfa6';
+  x.fillText($('dist').textContent,70,950);
+  x.fillStyle='#fff';x.font='600 54px system-ui';
+  x.fillText('Durasi '+$('dur').textContent,70,1060);
+  x.fillText('Kalori '+($('kcalIn').value||'-')+'   HR '+($('hrIn').value||'-'),70,1150);
+  x.fillStyle='#888';x.font='700 40px system-ui';x.fillText('NIX 364',70,1270);
+}
+['title','kcalIn','hrIn'].forEach(id=>$(id).oninput=draw);
+draw();
+$('dl').onclick=()=>{
+  draw();
+  const a=document.createElement('a');
+  a.href=$('cv').toDataURL('image/png');
+  a.download='nix364.png';a.click();
+};
+</script>
