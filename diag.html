@@ -10,16 +10,16 @@ button{width:100%;padding:16px;margin:6px 0;font-size:16px;font-weight:700;borde
 #copy{background:#0ea5e9;color:#fff}
 pre{white-space:pre-wrap;word-break:break-all;background:#111;padding:12px;border-radius:12px;font-size:11px;line-height:1.6;height:480px;overflow:auto;color:#9ca3af}
 </style>
-<h2>Diag NIX v2.7</h2>
+<h2>Diag NIX v2.8 sapu perintah</h2>
 <button id="btn">CONNECT</button>
-<button id="scan">SCAN + BEDAH</button>
+<button id="scan">SAPU BG a=2..5 b=0..9</button>
 <button id="copy">SALIN LOG</button>
-<pre id="log">Siap diag v2.7.</pre>
+<pre id="log">Siap diag v2.8.</pre>
 <script>
 const SVC='c2e6ffb0-e966-1000-8000-bef9c223df6a';
 const U=n=>'c2e6ff'+n+'-e966-1000-8000-bef9c223df6a';
 const $=id=>document.getElementById(id);
-let atTx,bgTx,scanMode=false,stream=[];
+let atTx,bgTx,buf=[];
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function log(s){$('log').textContent+="\n"+s;$('log').scrollTop=999999;}
 async function sendAT(cmd){
@@ -31,9 +31,7 @@ async function sendBG(a,b){
   p.set([0xff,0xff,0x42,0x47,0x01,0x00,a,b]);
   let sum=0;for(let i=0;i<18;i++)sum+=p[i];
   const chk=(~sum)&0xffff;p[18]=chk>>8;p[19]=chk&0xff;
-  log('>> BG '+a+' '+b);
   await bgTx.writeValueWithoutResponse(p);
-  await sleep(3000);
 }
 $('btn').onclick=async()=>{
  try{
@@ -47,67 +45,37 @@ $('btn').onclick=async()=>{
   const atRx=await s.getCharacteristic(U('b4'));
   const bgRx=await s.getCharacteristic(U('b2'));
   await atRx.startNotifications();
+  atRx.addEventListener('characteristicvaluechanged',e=>{
+    const t=new TextDecoder().decode(e.target.value).replace(/\0/g,'');
+    log('<< AT: '+t);
+  });
   await bgRx.startNotifications();
   bgRx.addEventListener('characteristicvaluechanged',e=>{
     const v=new Uint8Array(e.target.value.buffer,
       e.target.value.byteOffset,e.target.value.byteLength);
-    if(scanMode){for(const x of v)stream.push(x);
-      log('<< len='+v.length+' total='+stream.length);}
+    for(const x of v)buf.push(x);
   });
   await sendAT('AT+SPS:AND');
   await sendAT('AT+MTU:512');
-  log('Siap scan.');
+  log('Siap sapu.');
  }catch(e){log('ERROR: '+e.message);}
 };
 $('scan').onclick=async()=>{
   if(!bgTx)return log('Connect dulu bro');
-  scanMode=true;stream=[];
-  log('=== SCAN MULAI ===');
-  await sendBG(0x02,0x02);await sleep(3000);
-  await sendBG(0x02,0x03);await sleep(5000);
-  scanMode=false;
-  log('=== TOTAL '+stream.length+' byte, BEDAH: ===');
-  bedah();
+  log('=== SAPU MULAI, sekitar 2 menit, jangan tutup halaman ===');
+  for(let a=2;a<=5;a++){
+    for(let b=0;b<=9;b++){
+      if(a===2&&(b===2||b===3)){log('BG 2 '+b+' dilewati, sudah tahu');continue;}
+      buf=[];
+      await sendBG(a,b);
+      await sleep(2500);
+      const head=buf.slice(0,24).map(x=>x.toString(16).padStart(2,'0')).join(' ');
+      const mark=buf.length>40?'  ★★★':'';
+      log('BG '+a+' '+b+' -> '+buf.length+' byte'+mark+' | '+head);
+    }
+  }
+  log('=== SAPU SELESAI, yang ada ★★★ itu kandidatnya ===');
 };
-function bedah(){
-  const b=new Uint8Array(stream);
-  const dv=new DataView(b.buffer);
-  // 1. byte nonzero di 600 byte pertama
-  let nz=[];
-  for(let i=0;i<Math.min(600,b.length);i++)
-    if(b[i])nz.push(i+':'+b[i].toString(16).padStart(2,'0'));
-  log('[nonzero 0-600] '+nz.join(' '));
-  // 2. kandidat timestamp
-  let ts=[];
-  for(let i=0;i+4<=b.length;i++){
-    const t=dv.getUint32(i,true);
-    if(t>1700000000&&t<1900000000)
-      ts.push(i+'='+new Date(t*1000).toLocaleString('id-ID'));
-  }
-  log('[timestamp '+ts.length+'] '+ts.slice(0,30).join(' | '));
-  // 3. kandidat koordinat float
-  let gps=[];
-  for(let i=0;i+8<=b.length;i++){
-    const lon=dv.getFloat32(i,true),lat=dv.getFloat32(i+4,true);
-    if(lat>-11&&lat<6&&lon>95&&lon<141)
-      gps.push(i+'='+lat.toFixed(5)+','+lon.toFixed(5));
-    const lat2=dv.getFloat32(i,true),lon2=dv.getFloat32(i+4,true);
-    if(lat2>-11&&lat2<6&&lon2>95&&lon2<141)
-      gps.push(i+'(balik)='+lat2.toFixed(5)+','+lon2.toFixed(5));
-  }
-  log('[koordinat '+gps.length+'] '+gps.slice(0,30).join(' | '));
-  // 4. koordinat integer x1e6 / x1e7
-  let gi=[];
-  for(let i=0;i+8<=b.length;i++){
-    const a=dv.getInt32(i,true),c=dv.getInt32(i+4,true);
-    if(a>-11e6&&a<6e6&&c>95e6&&c<141e6)
-      gi.push(i+'='+(a/1e6)+','+(c/1e6));
-    if(a>-11e7&&a<6e7&&c>95e7&&c<141e7)
-      gi.push(i+'e7='+(a/1e7)+','+(c/1e7));
-  }
-  log('[koordinat int '+gi.length+'] '+gi.slice(0,30).join(' | '));
-  log('=== BEDAH SELESAI, salin log kirim ke saya ===');
-}
 $('copy').onclick=async()=>{
   try{await navigator.clipboard.writeText($('log').textContent);}
   catch(e){const ta=document.createElement('textarea');
