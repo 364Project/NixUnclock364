@@ -101,13 +101,27 @@ $('btn').onclick=async()=>{
   await sendAT('AT+SPS:AND');await sendAT('AT+MTU:512');
   $('devName').textContent=device.name;
   $('btn').textContent='⌚ ON';
-  for(const [a,b] of [[1,1],[1,2],[1,3],[1,4],[2,0],[2,1],[2,4]]){
+    const chunks={};
+  for(const [a,b] of [[1,2],[1,3]]){
+    const before=buf.length;
     await bgTx.writeValueWithoutResponse(frame(a,b));
-    await sleep(3000);
+    await sleep(4000);
+    chunks[a+'_'+b]=buf.slice(before);
   }
-  localStorage.setItem('nix364_raw',JSON.stringify(buf));
-  alert('Data masuk: '+buf.length+' byte');
+  const d12=chunks['1_2'],d13=chunks['1_3'];
+  const steps=d12[26]|(d12[27]<<8)|(d12[28]<<16)|(d12[29]<<24);
+  const spo2=d12[40];
+  const hr=d13[40];
+  setDay(steps,0,0);
+  $('spo2').textContent=spo2||'-';
+  $('hrNow').textContent=hr||'-'; localStorage.setItem('nix364_day',JSON.stringify({steps,spo2,hr,at:Date.now()}));
+  alert('Langkah '+steps+', HR '+hr+', SpO2 '+spo2);
  }catch(e){alert('ERROR: '+e.message);}
 };
-setDay(0,0,0);
+const saved=JSON.parse(localStorage.getItem('nix364_day')||'null');
+if(saved){
+  setDay(saved.steps,0,0);
+  $('spo2').textContent=saved.spo2||'-';
+  $('hrNow').textContent=saved.hr||'-';
+}else setDay(0,0,0);
 </script>
