@@ -34,7 +34,7 @@ nav a{color:#234;text-decoration:none}nav a.on{color:#064e33;font-weight:900;bac
   <section class="card">
     <h2>Jam Nix</h2>
     <button class="btn primary" id="btnConnect">⌚ Connect Jam</button>
-    <div class="status" id="status">Belum connect. Tutup OnWear dulu biar nggak rebutan Bluetooth.</div>
+    <div class="status" id="status">Belum connect. Tutup OnWear & nRF Connect dulu.</div>
   </section>
   <section class="card">
     <h2>Riwayat & GPX</h2>
@@ -45,7 +45,7 @@ nav a{color:#234;text-decoration:none}nav a.on{color:#064e33;font-weight:900;bac
   </section>
   <section class="card">
     <h2>Log</h2>
-    <div id="log">Siap nix.html v2.1
+    <div id="log">Siap nix.html v2.2
 </div>
     <div style="height:10px"></div>
     <div class="row">
@@ -63,85 +63,79 @@ nav a{color:#234;text-decoration:none}nav a.on{color:#064e33;font-weight:900;bac
 </nav>
 <script>
 const $=id=>document.getElementById(id), logEl=$('log');
-let writeChar=null, stream=[], activities=[];
+let writeChars=[], stream=[], activities=[];
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function log(s){logEl.textContent+=s+"\n";logEl.scrollTop=logEl.scrollHeight}
 
-// brute-force semua service 16-bit calon jam China
-const SERVICES=[];
-for(let i=0x1800;i<=0x18ff;i++) SERVICES.push(i);
-for(let i=0xa000;i<=0xffff;i++) SERVICES.push(i);
-SERVICES.push(
- '6e400001-b5a3-f393-e0a9-e50e24dcca9e',
- '49535343-fe7d-4ae5-8fa9-9fafd205e455',
- '00010203-0405-0607-0809-0a0b0c0d1912',
- 'f000ffc0-0451-4000-b000-000000000000',
- '0000d0ff-3c17-d293-8e48-14fe2e4da212'
-);
+// UUID asli Nix Chron dari nRF Connect
+const SVC='c2e6ffb0-e966-1000-8000-bef9c223df6a';
 
 $('btnConnect').onclick=async()=>{
  try{
   if(!navigator.bluetooth) throw Error('Pakai Chrome Android ya bro.');
-  log('Mencari jam... (v2.1 brute UUID)');
+  log('Mencari jam... (v2.2 UUID Nix)');
   const device=await navigator.bluetooth.requestDevice({
-    acceptAllDevices:true, optionalServices:SERVICES});
+    acceptAllDevices:true, optionalServices:[SVC]});
   log('Ketemu: '+(device.name||'(tanpa nama)'));
   device.addEventListener('gattserverdisconnected',
     ()=>{$('badge').textContent='Offline';log('Jam terputus.')});
   const server=await device.gatt.connect();
   $('badge').textContent='Online';
   $('status').textContent='Connect ke '+(device.name||'jam Nix');
-  const services=await server.getPrimaryServices();
-  log('Service ketemu: '+services.length);
-  let notifyFound=false;
-  for(const svc of services){
-    log('SERVICE '+svc.uuid);
-    for(const c of await svc.getCharacteristics()){
-      const w=!!(c.properties.write||c.properties.writeWithoutResponse);
-      const n=!!c.properties.notify;
-      log('  char '+c.uuid+' write='+w+' notify='+n);
-      const std=/0000180[01a]-/.test(svc.uuid);
-      if(!std&&w&&!writeChar) writeChar=c;
-      if(n){
-        notifyFound=true;
-        await c.startNotifications();
-        c.addEventListener('characteristicvaluechanged',e=>{
-          const b=new Uint8Array(e.target.value.buffer);
-          for(const x of b) stream.push(x);
-          log('<< len='+b.length+' total stream='+stream.length);
-        });
-      }
+  const svc=await server.getPrimaryService(SVC);
+  log('Service Nix kebuka!');
+  writeChars=[];
+  for(const c of await svc.getCharacteristics()){
+    const w=!!(c.properties.write||c.properties.writeWithoutResponse);
+    const n=!!c.properties.notify;
+    log('  char '+c.uuid.slice(4,8)+' write='+w+' notify='+n);
+    if(w) writeChars.push(c);
+    if(n){
+      await c.startNotifications();
+      c.addEventListener('characteristicvaluechanged',e=>{
+        const b=new Uint8Array(e.target.value.buffer);
+        for(const x of b) stream.push(x);
+        log('<< dari '+c.uuid.slice(4,8)+' len='+b.length+
+            ' total='+stream.length);
+      });
     }
   }
-  if(!writeChar||!notifyFound)
-    log('Jalur data belum ketemu. Copy log ini kirim ke saya.');
-  else
-    log('Jalur data ketemu, siap scan!');
-  $('btnScan').disabled=!(writeChar&&notifyFound);
+  log('Jalur write: '+writeChars.map(c=>c.uuid.slice(4,8)).join(', '));
+  $('btnScan').disabled=!writeChars.length;
  }catch(e){log('ERROR: '+e.message)}
 };
 
-async function sendBG(a,b){
-  log('>> BG '+a+' '+b);
+async function sendBG(ch,a,b){
+  log('>> BG '+a+' '+b+' ke '+ch.uuid.slice(4,8));
   const d=new Uint8Array([a,b]);
-  if(writeChar.properties.writeWithoutResponse)
-    await writeChar.writeValueWithoutResponse(d);
-  else await writeChar.writeValue(d);
+  if(ch.properties.writeWithoutResponse)
+    await ch.writeValueWithoutResponse(d);
+  else await ch.writeValue(d);
+}
+async function waitQuiet(maxSec){
+  let last=stream.length,quiet=0;
+  for(let t=0;t<maxSec;t++){
+    await sleep(1000);
+    if(stream.length===last){quiet++;if(quiet>=4)break}
+    else{quiet=0;last=stream.length;
+      $('scanStatus').textContent='Menerima data... '+stream.length+' byte'}
+  }
 }
 
 $('btnScan').onclick=async()=>{
-  stream=[];activities=[];$('acts').innerHTML='';
+  activities=[];$('acts').innerHTML='';
   $('btnScan').disabled=true;
-  log('=== SCAN MULAI ===');
-  await sendBG(1,2); await sleep(1500);
-  await sendBG(1,3); await sleep(1500);
-  await sendBG(2,2);
-  let last=0,quiet=0;
-  for(let t=0;t<180;t++){
-    await sleep(1000);
-    if(stream.length===last){quiet++;if(quiet>=4&&stream.length>0)break}
-    else{quiet=0;last=stream.length;
-      $('scanStatus').textContent='Menerima data... '+stream.length+' byte'}
+  for(const ch of writeChars){
+    stream=[];
+    log('=== COBA JALUR '+ch.uuid.slice(4,8)+' ===');
+    try{
+      await sendBG(ch,1,2); await sleep(1200);
+      await sendBG(ch,1,3); await sleep(1200);
+      await sendBG(ch,2,2);
+    }catch(e){log('gagal kirim: '+e.message);continue}
+    await waitQuiet(180);
+    log('Jalur '+ch.uuid.slice(4,8)+' dapat '+stream.length+' byte');
+    if(stream.length>1000) break;
   }
   log('=== SCAN SELESAI, total '+stream.length+' byte ===');
   parseStream();
