@@ -10,25 +10,29 @@ button{width:100%;padding:16px;margin:6px 0;font-size:16px;font-weight:700;borde
 #copy{background:#0ea5e9;color:#fff}
 pre{white-space:pre-wrap;word-break:break-all;background:#111;padding:12px;border-radius:12px;font-size:11px;line-height:1.6;height:520px;overflow:auto;color:#9ca3af}
 </style>
-<h2>Diag NIX v3.5 probe ffb7</h2>
+<h2>Diag NIX v3.6 cari sidik jari</h2>
 <button id="btn">CONNECT</button>
-<button id="scan">PROBE ffb7</button>
+<button id="scan">CARI DI SEMUA BG</button>
 <button id="copy">SALIN LOG</button>
-<pre id="log">Siap diag v3.5.</pre>
+<pre id="log">Siap diag v3.6.</pre>
 <script>
 const SVC='c2e6ffb0-e966-1000-8000-bef9c223df6a';
 const U=n=>'c2e6ff'+n+'-e966-1000-8000-bef9c223df6a';
 const $=id=>document.getElementById(id);
-let ch={},busy=false;
+let atTx,bgTx,buf=[],busy=false;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function log(s){$('log').textContent+="\n"+s;$('log').scrollTop=999999;}
 const hex=v=>[...v].map(x=>x.toString(16).padStart(2,'0')).join(' ');
-function bgFrame(a,b){
+async function sendAT(cmd){
+  await atTx.writeValueWithoutResponse(new TextEncoder().encode(cmd+"\0"));
+  await sleep(500);
+}
+async function sendBG(a,b){
   const p=new Uint8Array(20);
   p.set([0xff,0xff,0x42,0x47,0x01,0x00,a,b]);
   let sum=0;for(let i=0;i<18;i++)sum+=p[i];
   const chk=(~sum)&0xffff;p[18]=chk>>8;p[19]=chk&0xff;
-  return p;
+  await bgTx.writeValueWithoutResponse(p);
 }
 $('btn').onclick=async()=>{
  try{
@@ -37,46 +41,60 @@ $('btn').onclick=async()=>{
   const server=await device.gatt.connect();
   log('Connect: '+device.name);
   const s=await server.getPrimaryService(SVC);
-  for(const n of ['b1','b2','b3','b4','b6','b7','b8'])
-    ch[n]=await s.getCharacteristic(U(n));
-  for(const n of ['b2','b4','b6','b8']){
-    await ch[n].startNotifications();
-    ch[n].addEventListener('characteristicvaluechanged',e=>{
-      const v=new Uint8Array(e.target.value.buffer,
-        e.target.value.byteOffset,e.target.value.byteLength);
-      const t=new TextDecoder().decode(v).replace(/[^\x20-\x7e]/g,'.');
-      log('<< ff'+n+' '+v.length+'b: '+hex(v.slice(0,40))+' | "'+t.slice(0,40)+'"');
-    });
-  }
-  await ch.b3.writeValueWithoutResponse(
-    new TextEncoder().encode('AT+SPS:AND\0'));
-  await sleep(500);
-  await ch.b3.writeValueWithoutResponse(
-    new TextEncoder().encode('AT+MTU:512\0'));
-  await sleep(500);
-  log('Siap probe ffb7, sekali tap aja.');
+  atTx=await s.getCharacteristic(U('b3'));
+  bgTx=await s.getCharacteristic(U('b1'));
+  const atRx=await s.getCharacteristic(U('b4'));
+  const bgRx=await s.getCharacteristic(U('b2'));
+  await atRx.startNotifications();
+  await bgRx.startNotifications();
+  bgRx.addEventListener('characteristicvaluechanged',e=>{
+    const v=new Uint8Array(e.target.value.buffer,
+      e.target.value.byteOffset,e.target.value.byteLength);
+    for(const x of v)buf.push(x);
+  });
+  await sendAT('AT+SPS:AND');
+  await sendAT('AT+MTU:512');
+  log('Siap cari, sekali tap aja.');
  }catch(e){log('ERROR: '+e.message);}
 };
+function cari(a,b){
+  const v=new Uint8Array(buf);
+  const dv=new DataView(v.buffer);
+  const hits=[];
+  for(let i=0;i<v.length;i++){
+    if(v[i]===89||v[i]===143){
+      const win=v.slice(Math.max(0,i-8),i+9);
+      if(win.includes(81)||win.includes(48)||win.includes(143))
+        hits.push('byte'+v[i]+'@'+i+' ['+hex(win)+']');
+    }
+  }
+  for(let i=0;i+2<=v.length;i++){
+    const u=dv.getUint16(i,true),ub=dv.getUint16(i,false);
+    if(u===2146)hits.push('durasi2146LE@'+i);
+    if(ub===2146)hits.push('durasi2146BE@'+i);
+    if(u>=9700&&u<=10000)hits.push('jarak~'+u+'LE@'+i);
+    if(ub>=9700&&ub<=10000)hits.push('jarak~'+ub+'BE@'+i);
+  }
+  for(let i=0;i+4<=v.length;i++){
+    const t=dv.getUint32(i,true);
+    if(t>1798600000&&t<1798750000)
+      hits.push('ts@'+i+'='+new Date(t*1000).toLocaleString('id-ID'));
+  }
+  log('BG '+a+' '+b+': '+v.length+' byte, '+hits.length+' petunjuk');
+  hits.slice(0,25).forEach(h=>log('   '+h));
+}
 $('scan').onclick=async()=>{
-  if(!ch.b7)return log('Connect dulu bro');
+  if(!bgTx)return log('Connect dulu bro');
   if(busy)return log('Sabar, masih jalan...');
   busy=true;
-  const tests=[
-    ['BG 2 2 ke ffb7',bgFrame(2,2)],
-    ['BG 1 1 ke ffb7',bgFrame(1,1)],
-    ['BG 2 1 ke ffb7',bgFrame(2,1)],
-    ['AT+SPS:AND ke ffb7',new TextEncoder().encode('AT+SPS:AND\0')],
-    ['byte 01 ke ffb7',new Uint8Array([0x01])],
-    ['byte 00 ke ffb7',new Uint8Array([0x00])],
-    ['ff ff 42 47 ke ffb7',new Uint8Array([0xff,0xff,0x42,0x47])],
-  ];
-  for(const [name,data] of tests){
-    log('>> '+name);
-    try{await ch.b7.writeValueWithoutResponse(data);}
-    catch(e){log('   gagal: '+e.message);}
-    await sleep(2500);
+  log('=== CARI MULAI ===');
+  for(const [a,b] of [[1,1],[1,2],[1,3],[1,4],[2,0],[2,1],[2,2],[2,4]]){
+    buf=[];
+    await sendBG(a,b);
+    await sleep(a===2&&b===2?7000:3500);
+    cari(a,b);
   }
-  log('=== PROBE SELESAI ===');
+  log('=== CARI SELESAI ===');
   busy=false;
 };
 $('copy').onclick=async()=>{
