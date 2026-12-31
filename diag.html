@@ -9,48 +9,70 @@ button{width:100%;padding:16px;margin:6px 0;font-size:16px;font-weight:700;borde
 #copy{background:#0ea5e9;color:#fff}
 pre{white-space:pre-wrap;word-break:break-all;background:#111;padding:12px;border-radius:12px;font-size:11px;line-height:1.6;height:520px;overflow:auto;color:#9ca3af}
 </style>
-<h2>Diag NIX v3.3 enumerasi service</h2>
-<button id="btn">CONNECT + ENUMERASI</button>
+<h2>Diag NIX v3.4 cek maksimal</h2>
+<button id="btn">CONNECT + CEK SEMUA</button>
 <button id="copy">SALIN LOG</button>
-<pre id="log">Siap diag v3.3.</pre>
+<pre id="log">Siap diag v3.4.</pre>
 <script>
 const $=id=>document.getElementById(id);
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function log(s){$('log').textContent+="\n"+s;$('log').scrollTop=999999;}
-const vendor=[];
-for(const x of ['a0','b0','c0','d0','e0','f0','00','10','20','30','40','50','60','70','80','90'])
-  vendor.push('c2e6ff'+x+'-e966-1000-8000-bef9c223df6a');
-const std=['generic_access','generic_attribute','device_information',
-  'battery_service','heart_rate','cycling_speed_and_cadence',
-  'running_speed_and_cadence','fitness_machine','location_and_navigation',
-  'environmental_sensing','current_time','reference_time_update',
-  'next_dst_change','user_data','weight_scale','body_composition',
-  'pulse_oximeter','health_thermometer','blood_pressure','glucose',
-  'immediate_alert','link_loss','tx_power','alert_notification',
-  'phone_alert_status','scan_parameters','automation_io','cycling_power',
-  'sensor_location','indoor_positioning','object_transfer'];
+const hex=v=>[...v].map(x=>x.toString(16).padStart(2,'0')).join(' ');
+const opt=[];
+for(let i=0x1800;i<=0x1850;i++)opt.push(i);
+for(const x of [0xffe0,0xfff0,0xff00,0xae00,0xab00,0xfd00,0xfc00,
+  0xfa00,0xf900,0xf800,0xf700,0xf600,0xf500,0xf400,0xf300,0xf200,
+  0xf100,0xf000,0xef00,0xee00,0xed00,0xec00,0xeb00,0xea00,0xe900,
+  0xe800,0xe700,0xe600,0xe500,0xe400,0xe300,0xe200,0xe100,0xe000])
+  opt.push(x);
+for(let i=0;i<256;i+=16)
+  opt.push('c2e6ff'+i.toString(16).padStart(2,'0')+
+    '-e966-1000-8000-bef9c223df6a');
 $('btn').onclick=async()=>{
  try{
   const device=await navigator.bluetooth.requestDevice({
-    filters:[{namePrefix:'Nix'}],
-    optionalServices:[...vendor,...std]});
+    filters:[{namePrefix:'Nix'}],optionalServices:opt});
   const server=await device.gatt.connect();
-  log('Connect: '+device.name);
+  log('Connect: '+device.name+' id='+device.id);
   const services=await server.getPrimaryServices();
   log('Service ketemu: '+services.length);
   for(const s of services){
     log('SERVICE '+s.uuid);
-    try{
-      const chars=await s.getCharacteristics();
-      for(const c of chars){
-        const p=c.properties;
-        const props=[p.read?'read':'',p.write?'write':'',
-          p.writeWithoutResponse?'writeNR':'',p.notify?'notify':'',
-          p.indicate?'indicate':''].filter(Boolean).join(',');
-        log('  CHAR '+c.uuid+' ['+props+']');
+    let chars=[];
+    try{chars=await s.getCharacteristics();}
+    catch(e){log('  gagal list: '+e.message);continue;}
+    for(const c of chars){
+      const p=c.properties;
+      const props=[p.read?'read':'',p.write?'write':'',
+        p.writeWithoutResponse?'writeNR':'',p.notify?'notify':'',
+        p.indicate?'indicate':''].filter(Boolean).join(',');
+      log('  CHAR '+c.uuid.slice(4,8)+' ['+props+']');
+      if(p.read){
+        try{
+          const v=await c.readValue();
+          const b=new Uint8Array(v.buffer,v.byteOffset,v.byteLength);
+          log('    read: '+hex(b)+' | "'+
+            new TextDecoder().decode(b).replace(/[^\x20-\x7e]/g,'.')+'"');
+        }catch(e){log('    read gagal: '+e.message);}
       }
-    }catch(e){log('  (gagal list char: '+e.message+')');}
+      if(p.notify||p.indicate){
+        try{
+          await c.startNotifications();
+          c.addEventListener('characteristicvaluechanged',e=>{
+            const v=new Uint8Array(e.target.value.buffer,
+              e.target.value.byteOffset,e.target.value.byteLength);
+            log('    NOTIFY '+c.uuid.slice(4,8)+' '+v.length+'b: '+
+              hex(v.slice(0,32)));
+          });
+          log('    notify ON');
+        }catch(e){log('    notify gagal: '+e.message);}
+      }
+    }
   }
-  log('=== ENUMERASI SELESAI ===');
+  log('=== ENUMERASI SELESAI, dengar 15 detik... ===');
+  log('(coba gerakin jam / buka menu olahraga di jam sekarang)');
+  await sleep(15000);
+  log('=== SELESAI, salin log ===');
  }catch(e){log('ERROR: '+e.message);}
 };
 $('copy').onclick=async()=>{
