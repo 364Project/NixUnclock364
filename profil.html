@@ -90,15 +90,20 @@ $('btn').onclick=async()=>{
 };
 $('dump').onclick=async()=>{
   if(!bgTx)return log('Connect dulu bro');
-  log('=== DUMP FULL ===');
-  for(let a=0;a<=3;a++)for(let b=0;b<=6;b++){
+  log('=== TANGKAP ISI PENUH ===');
+  let out='';
+  for(const [a,b] of [[0,0],[1,2],[1,3],[2,1],[2,2]]){
     const before=buf.length;
     await bgTx.writeValueWithoutResponse(frame(a,b));
-    await sleep(2500);
+    await sleep(6000);
     const chunk=buf.slice(before);
-    log('BG '+a+' '+b+': '+chunk.length+'b '+hex(chunk.slice(0,48)));
+    log('BG '+a+' '+b+': '+chunk.length+'b');
+    out+='BG '+a+' '+b+' '+chunk.length+'\n'+hex(chunk)+'\n\n';
   }
-  log('=== DUMP SELESAI ===');
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([out],{type:'text/plain'}));
+  a.download='nix364-full.txt';a.click();
+  log('=== SELESAI, file ke-download ===');
 };
 $('dlLog').onclick=()=>{
   const a=document.createElement('a');
