@@ -95,11 +95,9 @@ $('btnConnect').onclick=async()=>{
       c.addEventListener('characteristicvaluechanged',e=>{
         const b=new Uint8Array(e.target.value.buffer);
         for(const x of b) stream.push(x);
-        log('<< dari '+c.uuid.slice(4,8)+' len='+b.length+
-            ' total='+stream.length);
-      });
+        log('<< dari '+c.uuid.slice(4,8)+' len='+b.length+' hex='+
+            [...b].map(x=>x.toString(16).padStart(2,'0')).join(' '));
     }
-  }
   log('Jalur write: '+writeChars.map(c=>c.uuid.slice(4,8)).join(', '));
   $('btnScan').disabled=!writeChars.length;
  }catch(e){log('ERROR: '+e.message)}
