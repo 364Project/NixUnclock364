@@ -1,109 +1,118 @@
-// MOVE NIX 364 - diag-parser.js v2.8
-// Tempel di diag.html setelah buffer BG 2 2 + BG 2 3 terkumpul jadi Uint8Array `buf`
-// Tujuan: temukan timestamp + koordinat, tentukan ukuran record per titik GPS
-
-function bedah(buf){
-  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-  const now = Math.floor(Date.now()/1000);
-  const out = [];
-  out.push(`TOTAL ${buf.length} byte`);
-  out.push(`HEX 0-256: ${[...buf.slice(0,256)].map(b=>b.toString(16).padStart(2,'0')).join(' ')}`);
-  out.push(`HEX akhir-256: ${[...buf.slice(-256)].map(b=>b.toString(16).padStart(2,'0')).join(' ')}`);
-
-  // 1) Timestamp uint32 LE/BE, epoch Unix dan epoch 2020-01-01 (946684800 offset dari 2000, 1577836800 dari 2020)
-  const epochs = [0, 946684800, 1577836800, 1262304000]; // unix, 2000, 2020, 2010
-  let tsHits = [];
-  for(let i=0;i+4<=buf.length;i++){
-    for(const le of [true,false]){
-      const v = dv.getUint32(i, le);
-      for(const ep of epochs){
-        const t = v + ep;
-        if(t > now - 86400*365 && t < now + 86400) tsHits.push({off:i, le, ep, t, iso:new Date(t*1000).toISOString()});
-      }
-    }
-  }
-  // kelompokkan offset modulo yang sering muncul = petunjuk ukuran record
-  out.push(`\nTIMESTAMP hits: ${tsHits.length}`);
-  tsHits.slice(0,80).forEach(h=>out.push(`  @${h.off} ${h.le?'LE':'BE'} epoch+${h.ep} ${h.iso}`));
-  out.push('  Selisih antar hit berurutan (cari yang berulang, itu ukuran record):');
-  const diffs={};
-  for(let i=1;i<tsHits.length;i++){const d=tsHits[i].off-tsHits[i-1].off; if(d>0&&d<200) diffs[d]=(diffs[d]||0)+1;}
-  out.push('  '+JSON.stringify(Object.entries(diffs).sort((a,b)=>b[1]-a[1]).slice(0,15)));
-
-  // 2) Koordinat float32 LE/BE: lat -11..6, lon 95..141 (Indonesia), longgar -90..90 / -180..180
-  let fHits=[];
-  for(let i=0;i+4<=buf.length;i++){
-    for(const le of [true,false]){
-      const v=dv.getFloat32(i,le);
-      if(v>=-11&&v<=6) fHits.push({off:i,le,jenis:'lat?',v});
-      if(v>=95&&v<=141) fHits.push({off:i,le,jenis:'lon?',v});
-    }
-  }
-  out.push(`\nFLOAT koordinat hits: ${fHits.length}`);
-  fHits.slice(0,80).forEach(h=>out.push(`  @${h.off} ${h.le?'LE':'BE'} ${h.jenis} ${h.v.toFixed(7)}`));
-
-  // 3) Koordinat int32: lat*1e7 (-110000000..60000000), lon*1e7 (950000000..1410000000), juga *1e6
-  let iHits=[];
-  for(let i=0;i+4<=buf.length;i++){
-    for(const le of [true,false]){
-      const v=dv.getInt32(i,le);
-      if(v>=-110000000&&v<=-6000000||v>=0&&v<=60000000) { /* terlalu umum, saring pasangan di bawah */ }
-      if(v>=950000000&&v<=1410000000) iHits.push({off:i,le,jenis:'lon1e7',v:v/1e7});
-      if(v>=95000000&&v<=141000000) iHits.push({off:i,le,jenis:'lon1e6',v:v/1e6});
-    }
-  }
-  out.push(`\nINT lon hits (jangkar, lat dicari di +-8 byte): ${iHits.length}`);
-  iHits.slice(0,80).forEach(h=>{
-    let tetangga=[];
-    for(let d=-8;d<=8;d+=4){ if(d===0)continue; const p=h.off+d; if(p<0||p+4>buf.length)continue;
-      const raw=dv.getInt32(p,h.le); const skala=h.jenis==='lon1e7'?1e7:1e6; const lat=raw/skala;
-      if(lat>=-11&&lat<=6) tetangga.push(`lat@${p}=${lat.toFixed(7)}`);
-    }
-    out.push(`  @${h.off} ${h.le?'LE':'BE'} ${h.jenis} ${h.v.toFixed(7)} ${tetangga.join(' ')}`);
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Diag NIX</title>
+<style>
+*{box-sizing:border-box}
+body{font-family:system-ui;margin:0;padding:20px 16px;background:#0b0b0f;color:#eee}
+button{width:100%;padding:16px;margin:6px 0;font-size:16px;font-weight:700;border:0;border-radius:16px;background:#22c55e;color:#04150a}
+#scan{background:#a855f7;color:#fff}
+#copy{background:#0ea5e9;color:#fff}
+pre{white-space:pre-wrap;word-break:break-all;background:#111;padding:12px;border-radius:12px;font-size:11px;line-height:1.6;height:480px;overflow:auto;color:#9ca3af}
+</style>
+<h2>Diag NIX v2.7</h2>
+<button id="btn">CONNECT</button>
+<button id="scan">SCAN + BEDAH</button>
+<button id="copy">SALIN LOG</button>
+<pre id="log">Siap diag v2.7.</pre>
+<script>
+const SVC='c2e6ffb0-e966-1000-8000-bef9c223df6a';
+const U=n=>'c2e6ff'+n+'-e966-1000-8000-bef9c223df6a';
+const $=id=>document.getElementById(id);
+let atTx,bgTx,scanMode=false,stream=[];
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function log(s){$('log').textContent+="\n"+s;$('log').scrollTop=999999;}
+async function sendAT(cmd){
+  await atTx.writeValueWithoutResponse(new TextEncoder().encode(cmd+"\0"));
+  await sleep(500);
+}
+async function sendBG(a,b){
+  const p=new Uint8Array(20);
+  p.set([0xff,0xff,0x42,0x47,0x01,0x00,a,b]);
+  let sum=0;for(let i=0;i<18;i++)sum+=p[i];
+  const chk=(~sum)&0xffff;p[18]=chk>>8;p[19]=chk&0xff;
+  log('>> BG '+a+' '+b);
+  await bgTx.writeValueWithoutResponse(p);
+  await sleep(3000);
+}
+$('btn').onclick=async()=>{
+ try{
+  const device=await navigator.bluetooth.requestDevice({
+    filters:[{namePrefix:'Nix'}],optionalServices:[SVC]});
+  const server=await device.gatt.connect();
+  log('Connect: '+device.name);
+  const s=await server.getPrimaryService(SVC);
+  atTx=await s.getCharacteristic(U('b3'));
+  bgTx=await s.getCharacteristic(U('b1'));
+  const atRx=await s.getCharacteristic(U('b4'));
+  const bgRx=await s.getCharacteristic(U('b2'));
+  await atRx.startNotifications();
+  await bgRx.startNotifications();
+  bgRx.addEventListener('characteristicvaluechanged',e=>{
+    const v=new Uint8Array(e.target.value.buffer,
+      e.target.value.byteOffset,e.target.value.byteLength);
+    if(scanMode){for(const x of v)stream.push(x);
+      log('<< len='+v.length+' total='+stream.length);}
   });
-
-  // 4) String / header yang kebaca
-  let s='', strs=[];
-  for(const b of buf){ if(b>=32&&b<127) s+=String.fromCharCode(b); else { if(s.length>=4)strs.push(s); s=''; } }
-  out.push(`\nSTRING: ${[...new Set(strs)].slice(0,50).join(' | ')}`);
-
-  return out.join('\n');
-}
-
-// Parser GPX generik: isi CONFIG setelah pola ketemu dari log diag
-const CONFIG = {
-  recordSize: 0,      // misal 16 / 20 / 24, dari selisih timestamp berulang
-  startOffset: 0,     // offset titik pertama
-  tsOffset: 0, tsLE: true, tsEpoch: 0,
-  latOffset: 4, lonOffset: 8, coordLE: true,
-  coordType: 'int1e7', // 'int1e7' | 'int1e6' | 'float'
-  hrOffset: -1,       // -1 kalau tidak ada
+  await sendAT('AT+SPS:AND');
+  await sendAT('AT+MTU:512');
+  log('Siap scan.');
+ }catch(e){log('ERROR: '+e.message);}
 };
-function parseAktivitas(buf, cfg=CONFIG){
-  if(!cfg.recordSize) return [];
-  const dv=new DataView(buf.buffer,buf.byteOffset,buf.byteLength), pts=[];
-  for(let p=cfg.startOffset;p+cfg.recordSize<=buf.length;p+=cfg.recordSize){
-    const ts=dv.getUint32(p+cfg.tsOffset,cfg.tsLE)+cfg.tsEpoch;
-    let lat,lon;
-    if(cfg.coordType==='float'){ lat=dv.getFloat32(p+cfg.latOffset,cfg.coordLE); lon=dv.getFloat32(p+cfg.lonOffset,cfg.coordLE); }
-    else { const sk=cfg.coordType==='int1e7'?1e7:1e6; lat=dv.getInt32(p+cfg.latOffset,cfg.coordLE)/sk; lon=dv.getInt32(p+cfg.lonOffset,cfg.coordLE)/sk; }
-    if(!(lat>=-11&&lat<=6&&lon>=95&&lon<=141)) continue;
-    pts.push({ts,lat,lon,hr:cfg.hrOffset>=0?buf[p+cfg.hrOffset]:null});
+$('scan').onclick=async()=>{
+  if(!bgTx)return log('Connect dulu bro');
+  scanMode=true;stream=[];
+  log('=== SCAN MULAI ===');
+  await sendBG(0x02,0x02);await sleep(3000);
+  await sendBG(0x02,0x03);await sleep(5000);
+  scanMode=false;
+  log('=== TOTAL '+stream.length+' byte, BEDAH: ===');
+  bedah();
+};
+function bedah(){
+  const b=new Uint8Array(stream);
+  const dv=new DataView(b.buffer);
+  // 1. byte nonzero di 600 byte pertama
+  let nz=[];
+  for(let i=0;i<Math.min(600,b.length);i++)
+    if(b[i])nz.push(i+':'+b[i].toString(16).padStart(2,'0'));
+  log('[nonzero 0-600] '+nz.join(' '));
+  // 2. kandidat timestamp
+  let ts=[];
+  for(let i=0;i+4<=b.length;i++){
+    const t=dv.getUint32(i,true);
+    if(t>1700000000&&t<1900000000)
+      ts.push(i+'='+new Date(t*1000).toLocaleString('id-ID'));
   }
-  return pts;
+  log('[timestamp '+ts.length+'] '+ts.slice(0,30).join(' | '));
+  // 3. kandidat koordinat float
+  let gps=[];
+  for(let i=0;i+8<=b.length;i++){
+    const lon=dv.getFloat32(i,true),lat=dv.getFloat32(i+4,true);
+    if(lat>-11&&lat<6&&lon>95&&lon<141)
+      gps.push(i+'='+lat.toFixed(5)+','+lon.toFixed(5));
+    const lat2=dv.getFloat32(i,true),lon2=dv.getFloat32(i+4,true);
+    if(lat2>-11&&lat2<6&&lon2>95&&lon2<141)
+      gps.push(i+'(balik)='+lat2.toFixed(5)+','+lon2.toFixed(5));
+  }
+  log('[koordinat '+gps.length+'] '+gps.slice(0,30).join(' | '));
+  // 4. koordinat integer x1e6 / x1e7
+  let gi=[];
+  for(let i=0;i+8<=b.length;i++){
+    const a=dv.getInt32(i,true),c=dv.getInt32(i+4,true);
+    if(a>-11e6&&a<6e6&&c>95e6&&c<141e6)
+      gi.push(i+'='+(a/1e6)+','+(c/1e6));
+    if(a>-11e7&&a<6e7&&c>95e7&&c<141e7)
+      gi.push(i+'e7='+(a/1e7)+','+(c/1e7));
+  }
+  log('[koordinat int '+gi.length+'] '+gi.slice(0,30).join(' | '));
+  log('=== BEDAH SELESAI, salin log kirim ke saya ===');
 }
-function buatGPX(pts,nama='MOVE NIX 364'){
-  const trk=pts.map(p=>`    <trkpt lat="${p.lat.toFixed(7)}" lon="${p.lon.toFixed(7)}"><time>${new Date(p.ts*1000).toISOString()}</time>${p.hr?`<extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>${p.hr}</gpxtpx:hr></gpxtpx:TrackPointExtension></extensions>`:''}</trkpt>`).join('\n');
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="MOVE NIX 364" xmlns="http://www.topografix.com/GPX/1/1" xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1"><trk><name>${nama}</name><type>cycling</type><trkseg>\n${trk}\n</trkseg></trk></gpx>`;
-}
-function simpanKeMove364(pts){
-  if(!pts.length) return null;
-  let jarak=0; const R=6371000, rad=x=>x*Math.PI/180;
-  for(let i=1;i<pts.length;i++){const a=pts[i-1],b=pts[i],dLat=rad(b.lat-a.lat),dLon=rad(b.lon-a.lon);
-    const h=Math.sin(dLat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLon/2)**2; jarak+=2*R*Math.asin(Math.sqrt(h));}
-  const akt={id:'nix-'+pts[0].ts, sumber:'Nix Chron', mulai:pts[0].ts, selesai:pts.at(-1).ts,
-    durasiDetik:pts.at(-1).ts-pts[0].ts, jarakMeter:Math.round(jarak), titik:pts.length, gpx:buatGPX(pts)};
-  const key='move364_riwayat', lama=JSON.parse(localStorage.getItem(key)||'[]');
-  if(!lama.some(x=>x.id===akt.id)){ lama.unshift(akt); localStorage.setItem(key,JSON.stringify(lama)); }
-  return akt;
-}
+$('copy').onclick=async()=>{
+  try{await navigator.clipboard.writeText($('log').textContent);}
+  catch(e){const ta=document.createElement('textarea');
+    ta.value=$('log').textContent;document.body.appendChild(ta);
+    ta.select();document.execCommand('copy');ta.remove();}
+  $('copy').textContent='TERSALIN';
+};
+</script>
