@@ -6,17 +6,15 @@
 *{box-sizing:border-box}
 body{font-family:system-ui;margin:0;padding:20px 16px;background:#0b0b0f;color:#eee}
 button{width:100%;padding:16px;margin:6px 0;font-size:16px;font-weight:700;border:0;border-radius:16px;background:#22c55e;color:#04150a}
-.cmd{background:#a855f7;color:#fff}
+#scan{background:#a855f7;color:#fff}
 #copy{background:#0ea5e9;color:#fff}
 pre{white-space:pre-wrap;word-break:break-all;background:#111;padding:12px;border-radius:12px;font-size:11px;line-height:1.6;height:480px;overflow:auto;color:#9ca3af}
 </style>
-<h2>Diag NIX v2.9 bedah BG 2 x</h2>
+<h2>Diag NIX v3.0 sapu a lain</h2>
 <button id="btn">CONNECT</button>
-<button class="cmd" data-b="0">BEDAH BG 2 0</button>
-<button class="cmd" data-b="1">BEDAH BG 2 1</button>
-<button class="cmd" data-b="4">BEDAH BG 2 4</button>
+<button id="scan">SAPU a=0,1,6,7,8,9</button>
 <button id="copy">SALIN LOG</button>
-<pre id="log">Siap diag v2.9.</pre>
+<pre id="log">Siap diag v3.0.</pre>
 <script>
 const SVC='c2e6ffb0-e966-1000-8000-bef9c223df6a';
 const U=n=>'c2e6ff'+n+'-e966-1000-8000-bef9c223df6a';
@@ -55,59 +53,30 @@ $('btn').onclick=async()=>{
   });
   await sendAT('AT+SPS:AND');
   await sendAT('AT+MTU:512');
-  log('Siap. Tap satu tombol BEDAH, tunggu selesai, baru berikutnya.');
+  log('Siap sapu, sekali tap aja.');
  }catch(e){log('ERROR: '+e.message);}
 };
-document.querySelectorAll('.cmd').forEach(btn=>{
-  btn.onclick=async()=>{
-    if(!bgTx)return log('Connect dulu bro');
-    if(busy)return log('Sabar, masih jalan...');
-    busy=true;
-    const b=+btn.dataset.b;
-    buf=[];
-    log('=== BG 2 '+b+' ===');
-    await sendBG(2,b);
-    await sleep(6000);
-    log('total '+buf.length+' byte');
-    bedah();
-    busy=false;
-  };
-});
-function bedah(){
-  const b=new Uint8Array(buf);
-  const dv=new DataView(b.buffer);
-  let nz=[];
-  for(let i=0;i<Math.min(400,b.length);i++)
-    if(b[i])nz.push(i+':'+b[i].toString(16).padStart(2,'0'));
-  log('[nonzero 0-400] '+nz.join(' '));
-  let ts=[];
-  for(let i=0;i+4<=b.length;i++){
-    const t=dv.getUint32(i,true);
-    if(t>1700000000&&t<1900000000)
-      ts.push(i+'='+new Date(t*1000).toLocaleString('id-ID'));
+$('scan').onclick=async()=>{
+  if(!bgTx)return log('Connect dulu bro');
+  if(busy)return log('Sabar, masih jalan...');
+  busy=true;
+  log('=== SAPU MULAI, sekitar 2 menit ===');
+  for(const a of [0,1,6,7,8,9]){
+    for(let b=0;b<=9;b++){
+      buf=[];
+      await sendBG(a,b);
+      await sleep(1800);
+      const valid=buf[6]===(0x80|a);
+      if(valid||buf.length>40){
+        const head=buf.slice(0,24).map(x=>x.toString(16).padStart(2,'0')).join(' ');
+        log('BG '+a+' '+b+' -> '+buf.length+' byte ★ | '+head);
+      }
+    }
+    log('--- a='+a+' selesai ---');
   }
-  log('[timestamp '+ts.length+'] '+ts.slice(0,20).join(' | '));
-  let gps=[];
-  for(let i=0;i+8<=b.length;i++){
-    const lon=dv.getFloat32(i,true),lat=dv.getFloat32(i+4,true);
-    if(lat>-11&&lat<6&&lon>95&&lon<141)
-      gps.push(i+'='+lat.toFixed(5)+','+lon.toFixed(5));
-    const lat2=dv.getFloat32(i,true),lon2=dv.getFloat32(i+4,true);
-    if(lat2>-11&&lat2<6&&lon2>95&&lon2<141)
-      gps.push(i+'(balik)='+lat2.toFixed(5)+','+lon2.toFixed(5));
-  }
-  log('[koordinat float '+gps.length+'] '+gps.slice(0,20).join(' | '));
-  let gi=[];
-  for(let i=0;i+8<=b.length;i++){
-    const a=dv.getInt32(i,true),c=dv.getInt32(i+4,true);
-    if(a>-11e6&&a<6e6&&c>95e6&&c<141e6)
-      gi.push(i+'='+(a/1e6)+','+(c/1e6));
-    if(a>-11e7&&a<6e7&&c>95e7&&c<141e7)
-      gi.push(i+'e7='+(a/1e7)+','+(c/1e7));
-  }
-  log('[koordinat int '+gi.length+'] '+gi.slice(0,20).join(' | '));
-  log('--- selesai, lanjut tombol berikutnya ---');
-}
+  log('=== SAPU SELESAI ===');
+  busy=false;
+};
 $('copy').onclick=async()=>{
   try{await navigator.clipboard.writeText($('log').textContent);}
   catch(e){const ta=document.createElement('textarea');
