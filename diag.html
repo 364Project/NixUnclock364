@@ -6,64 +6,52 @@
 *{box-sizing:border-box}
 body{font-family:system-ui;margin:0;padding:20px 16px;background:#0b0b0f;color:#eee}
 button{width:100%;padding:16px;margin:6px 0;font-size:16px;font-weight:700;border:0;border-radius:16px;background:#22c55e;color:#04150a}
-#scan{background:#a855f7;color:#fff}
 #copy{background:#0ea5e9;color:#fff}
-pre{white-space:pre-wrap;word-break:break-all;background:#111;padding:12px;border-radius:12px;font-size:11px;line-height:1.6;height:480px;overflow:auto;color:#9ca3af}
+pre{white-space:pre-wrap;word-break:break-all;background:#111;padding:12px;border-radius:12px;font-size:11px;line-height:1.6;height:520px;overflow:auto;color:#9ca3af}
 </style>
-<h2>Diag NIX v3.2 probe AT</h2>
-<button id="btn">CONNECT</button>
-<button id="scan">PROBE PERINTAH AT</button>
+<h2>Diag NIX v3.3 enumerasi service</h2>
+<button id="btn">CONNECT + ENUMERASI</button>
 <button id="copy">SALIN LOG</button>
-<pre id="log">Siap diag v3.2.</pre>
+<pre id="log">Siap diag v3.3.</pre>
 <script>
-const SVC='c2e6ffb0-e966-1000-8000-bef9c223df6a';
-const U=n=>'c2e6ff'+n+'-e966-1000-8000-bef9c223df6a';
 const $=id=>document.getElementById(id);
-let atTx,bgTx,busy=false;
-const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function log(s){$('log').textContent+="\n"+s;$('log').scrollTop=999999;}
-async function sendAT(cmd,wait){
-  log('>> '+cmd);
-  await atTx.writeValueWithoutResponse(new TextEncoder().encode(cmd+"\0"));
-  await sleep(wait||900);
-}
+const vendor=[];
+for(const x of ['a0','b0','c0','d0','e0','f0','00','10','20','30','40','50','60','70','80','90'])
+  vendor.push('c2e6ff'+x+'-e966-1000-8000-bef9c223df6a');
+const std=['generic_access','generic_attribute','device_information',
+  'battery_service','heart_rate','cycling_speed_and_cadence',
+  'running_speed_and_cadence','fitness_machine','location_and_navigation',
+  'environmental_sensing','current_time','reference_time_update',
+  'next_dst_change','user_data','weight_scale','body_composition',
+  'pulse_oximeter','health_thermometer','blood_pressure','glucose',
+  'immediate_alert','link_loss','tx_power','alert_notification',
+  'phone_alert_status','scan_parameters','automation_io','cycling_power',
+  'sensor_location','indoor_positioning','object_transfer'];
 $('btn').onclick=async()=>{
  try{
   const device=await navigator.bluetooth.requestDevice({
-    filters:[{namePrefix:'Nix'}],optionalServices:[SVC]});
+    filters:[{namePrefix:'Nix'}],
+    optionalServices:[...vendor,...std]});
   const server=await device.gatt.connect();
   log('Connect: '+device.name);
-  const s=await server.getPrimaryService(SVC);
-  atTx=await s.getCharacteristic(U('b3'));
-  bgTx=await s.getCharacteristic(U('b1'));
-  const atRx=await s.getCharacteristic(U('b4'));
-  const bgRx=await s.getCharacteristic(U('b2'));
-  await atRx.startNotifications();
-  atRx.addEventListener('characteristicvaluechanged',e=>{
-    const v=new Uint8Array(e.target.value.buffer,
-      e.target.value.byteOffset,e.target.value.byteLength);
-    const t=new TextDecoder().decode(v).replace(/\0/g,'');
-    log('<< AT ('+v.length+'b): '+t);
-  });
-  await bgRx.startNotifications();
-  bgRx.addEventListener('characteristicvaluechanged',e=>{
-    log('<< BG '+e.target.value.byteLength+' byte');
-  });
-  await sendAT('AT+SPS:AND',500);
-  await sendAT('AT+MTU:512',500);
-  log('Siap probe, sekali tap aja.');
+  const services=await server.getPrimaryServices();
+  log('Service ketemu: '+services.length);
+  for(const s of services){
+    log('SERVICE '+s.uuid);
+    try{
+      const chars=await s.getCharacteristics();
+      for(const c of chars){
+        const p=c.properties;
+        const props=[p.read?'read':'',p.write?'write':'',
+          p.writeWithoutResponse?'writeNR':'',p.notify?'notify':'',
+          p.indicate?'indicate':''].filter(Boolean).join(',');
+        log('  CHAR '+c.uuid+' ['+props+']');
+      }
+    }catch(e){log('  (gagal list char: '+e.message+')');}
+  }
+  log('=== ENUMERASI SELESAI ===');
  }catch(e){log('ERROR: '+e.message);}
-};
-$('scan').onclick=async()=>{
-  if(!atTx)return log('Connect dulu bro');
-  if(busy)return log('Sabar, masih jalan...');
-  busy=true;
-  const cmds=['AT','AT?','AT+HELP','AT+FSS?','AT+FSS','AT+FS?','AT+LIST?',
-    'AT+FILE?','AT+GBS?','AT+GMR?','AT+GSN?','AT+VER?','AT+INFO?',
-    'AT+SPORT?','AT+GPS?','AT+ACT?','AT+HIST?','AT+REC?','AT+DATA?'];
-  for(const c of cmds) await sendAT(c);
-  log('=== PROBE SELESAI ===');
-  busy=false;
 };
 $('copy').onclick=async()=>{
   try{await navigator.clipboard.writeText($('log').textContent);}
