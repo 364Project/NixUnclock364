@@ -82,27 +82,52 @@ $('btnConnect').onclick=async()=>{
 $('btnDump').onclick=async()=>{
   $('btnDump').disabled=true;
   let no=0;
-  const totalCmd=writers.length*256;
-  for(const w of writers){
+
+  // Fase 1: BG ke ffb7 saja
+  const w7=writers.find(c=>c.uuid.slice(4,8)==='ffb7');
+  for(let a=0;a<16;a++){
+    for(let b=0;b<16;b++){
+      no++;
+      const awal={};let awalTotal=total();
+      for(const k in readers)awal[k]=readers[k].length;
+      try{await w7.writeValueWithoutResponse(frame(a,b));}catch(e){}
+      await tunggu(awalTotal);
+      for(const k in readers){
+        const chunk=readers[k].slice(awal[k]);
+        if(!chunk.length)continue;
+        if(chunk.length>20)log('ffb7 BG '+a+' '+b+' -> '+k+': '+chunk.length+'b ***');
+        out+='CH ffb7 BG '+a+' '+b+' -> '+k+' '+chunk.length+'\n'+hex(chunk)+'\n\n';
+      }
+      if(no%64===0)log(no+'/256 BG ffb7 ...');
+    }
+  }
+
+  // Fase 2: AT teks ke ffb3 dan ffb7
+  const ats=['AT','AT+HELP','AT+?','AT+VER','AT+INFO','AT+DEV','AT+SN','AT+MAC',
+    'AT+BAT','AT+PWR','AT+FSS','AT+SUT','AT+STZ','AT+TIME','AT+DATE',
+    'AT+HR','AT+HEART','AT+SPO2','AT+BP','AT+TEMP','AT+STEP','AT+STEPS',
+    'AT+SLEEP','AT+SLP','AT+STRESS','AT+STR','AT+HRV','AT+ECG','AT+PPG',
+    'AT+HEALTH','AT+SPORT','AT+GPS','AT+BLE','AT+WIFI','AT+NAME',
+    'AT+USER','AT+GOAL','AT+ALARM','AT+NOTIFY','AT+CALL','AT+MSG'];
+  const enc=new TextEncoder();
+  for(const w of writers.filter(c=>c.uuid.slice(4,8)!=='ffb1')){
     const wnama=w.uuid.slice(4,8);
-    for(let a=0;a<16;a++){
-      for(let b=0;b<16;b++){
-        no++;
-        const awal={};let awalTotal=total();
-        for(const k in readers)awal[k]=readers[k].length;
-        try{await w.writeValueWithoutResponse(frame(a,b));}catch(e){}
-        await tunggu(awalTotal);
-        for(const k in readers){
-          const chunk=readers[k].slice(awal[k]);
-          if(chunk.length===0)continue;
-          if(chunk.length>20)log(no+'/'+totalCmd+' '+wnama+' BG '+a+' '+b+' -> '+k+': '+chunk.length+'b ***');
-          out+='CH '+wnama+' BG '+a+' '+b+' -> '+k+' '+chunk.length+'\n'+hex(chunk)+'\n\n';
-        }
-        if(no%64===0)log(no+'/'+totalCmd+' ...');
+    for(const cmd of ats){
+      const awal={};let awalTotal=total();
+      for(const k in readers)awal[k]=readers[k].length;
+      try{await w.writeValueWithoutResponse(enc.encode(cmd+'\r\n'));}catch(e){}
+      await tunggu(awalTotal);
+      for(const k in readers){
+        const chunk=readers[k].slice(awal[k]);
+        if(!chunk.length)continue;
+        const t=String.fromCharCode(...chunk.filter(x=>x>=9&&x<127));
+        log(wnama+' '+cmd+' -> '+k+': '+chunk.length+'b '+t);
+        out+='CH '+wnama+' '+cmd+' -> '+k+' '+chunk.length+'\n'+hex(chunk)+'\n'+t+'\n\n';
       }
     }
   }
-  log('SELESAI SEMUA CHANNEL. Tap Download Hasil.');
+
+  log('SELESAI. Tap Download Hasil.');
   $('btnSave').disabled=false;
   $('btnDump').disabled=false;
 };
