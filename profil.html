@@ -45,8 +45,8 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function log(s){$('log').textContent+="\n"+s;$('log').scrollTop=999999;}
 const hex=v=>[...v].map(x=>x.toString(16).padStart(2,'0')).join(' ');
 function frame(a,b,c){
-  const p=new Uint8Array(20);
-  p.set([0xff,0xff,0x42,0x47,0x01,0x00,a,b,0,0,c||0]);
+  const p=new Uint8Array(24);
+  p.set([0xff,0xff,0x42,0x47,0x01,0x00,a,b,4,0,0,0,0,0,0,0,0,0,0,0,c||0,0,0,0]);
   let s=0;for(let i=0;i<18;i++)s+=p[i];
   const x=(~s)&0xffff;p[18]=x>>8;p[19]=x&0xff;
   return p;
