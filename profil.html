@@ -44,11 +44,11 @@ let atTx,bgTx,buf=[];
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function log(s){$('log').textContent+="\n"+s;$('log').scrollTop=999999;}
 const hex=v=>[...v].map(x=>x.toString(16).padStart(2,'0')).join(' ');
-function frame(a,b){
+function frame(a,b,c){
   const p=new Uint8Array(20);
-  p.set([0xff,0xff,0x42,0x47,0x01,0x00,a,b]);
+  p.set([0xff,0xff,0x42,0x47,0x01,0x00,a,b,c||0]);
   let s=0;for(let i=0;i<18;i++)s+=p[i];
-  const c=(~s)&0xffff;p[18]=c>>8;p[19]=c&0xff;
+  const x=(~s)&0xffff;p[18]=x>>8;p[19]=x&0xff;
   return p;
 }
 async function sendAT(cmd){
@@ -83,15 +83,15 @@ $('dump').onclick=async()=>{
   if(!bgTx)return log('Connect dulu bro');
   log('=== SCAN PERINTAH TETANGGA ===');
   let out='';
-  const daftar=[[2,6],[2,7],[2,8],[2,9],[2,10],[3,3],[3,4],[3,5],[3,6],[3,7],[3,8],[4,3],[4,4],[4,5],[4,6],[4,7],[4,8],[0,1],[0,2],[0,3],[10,1],[11,1],[12,1],[13,1],[14,1],[15,1],[16,1],[20,1],[30,1],[50,1]];
-  for(const [a,b] of daftar){
-    const before=buf.length;
-    await bgTx.writeValueWithoutResponse(frame(a,b));
-    await sleep(2000);
-    const chunk=buf.slice(before);
-    log('BG '+a+' '+b+': '+chunk.length+'b');
-    out+='BG '+a+' '+b+' '+chunk.length+'\n'+hex(chunk)+'\n\n';
-  }
+  const daftar=[[1,2,1],[1,2,2],[1,3,1],[1,3,2],[2,1,1],[2,2,1]];
+for(const [a,b,c] of daftar){
+  const before=buf.length;
+  await bgTx.writeValueWithoutResponse(frame(a,b,c));
+  await sleep(5000);
+  const chunk=buf.slice(before);
+  log('BG '+a+' '+b+' '+c+': '+chunk.length+'b');
+  out+='BG '+a+' '+b+' '+c+' '+chunk.length+'\n'+hex(chunk)+'\n\n';
+}
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob([out],{type:'text/plain'}));
   a.download='nix364-scan.txt';a.click();
