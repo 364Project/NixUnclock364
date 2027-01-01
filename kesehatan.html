@@ -19,9 +19,8 @@ button{padding:12px 18px;font-size:14px;font-weight:800;border:0;border-radius:1
 .health h4{margin:0 0 34px;font-weight:500;font-size:17px}
 .health b{font-size:36px}.health small{color:#999;display:block;margin-top:6px}
 h2{margin:4px 0 14px;font-size:24px}
-nav{position:fixed;left:0;right:0;bottom:0;background:#fff;display:flex;padding:10px 8px 18px;box-shadow:0 -4px 20px rgba(0,0,0,.06)}
-nav a{flex:1;text-align:center;text-decoration:none;color:#aaa;font-size:14px;font-weight:700;padding:8px}
-nav a.active{color:#00bfa6}nav span{display:block;font-size:24px;margin-bottom:2px}
+.wo{display:flex;justify-content:space-between;text-align:center}
+.wo b{font-size:28px;display:block}.wo small{color:#999}
 </style>
 
 <div class="top">
@@ -55,12 +54,19 @@ nav a.active{color:#00bfa6}nav span{display:block;font-size:24px;margin-bottom:2
   <div class="health"><h4>Baterai Jam</h4><b id="batt">-</b> %<small id="devName">Belum connect</small></div>
 </div>
 
+<h2 style="margin-top:22px">Workout Terakhir</h2>
+<div class="card wo">
+  <div><b id="woSteps">-</b><small>Langkah</small></div>
+  <div><b id="woKm">-</b><small>km</small></div>
+</div>
+
 <script>
 const SVC='c2e6ffb0-e966-1000-8000-bef9c223df6a';
 const U=n=>'c2e6ff'+n+'-e966-1000-8000-bef9c223df6a';
 const $=id=>document.getElementById(id);
 let atTx,bgTx,buf=[];
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const u32=(b,i)=>b[i]|(b[i+1]<<8)|(b[i+2]<<16)|(b[i+3]<<24);
 function frame(a,b){
   const p=new Uint8Array(20);
   p.set([0xff,0xff,0x42,0x47,0x01,0x00,a,b]);
@@ -73,9 +79,18 @@ async function sendAT(cmd){
   await sleep(500);
 }
 function setRing(id,pct,total){$(id).style.strokeDashoffset=total*(1-Math.min(pct,1));}
-function setDay(steps,kcal,km){
-  $('steps').textContent=steps;$('kcalDay').textContent=kcal;$('kmDay').textContent=km;
-  setRing('rSteps',steps/8000,427);setRing('rKcal',kcal/500,327);setRing('rKm',km/5,226);
+function gambar(d){
+  $('steps').textContent=d.steps.toLocaleString('id-ID');
+  $('kcalDay').textContent=d.kcal;
+  $('kmDay').textContent=d.km.toFixed(2).replace('.',',');
+  setRing('rSteps',d.steps/8000,427);
+  setRing('rKcal',d.kcal/500,327);
+  setRing('rKm',d.km/5,226);
+  $('spo2').textContent=d.spo2||'-';
+  $('hrNow').textContent=d.hr||'-';
+  $('batt').textContent=d.batt||'-';
+  $('woSteps').textContent=d.woSteps?d.woSteps.toLocaleString('id-ID'):'-';
+  $('woKm').textContent=d.woKm?d.woKm.toFixed(2).replace('.',','):'-';
 }
 $('btn').onclick=async()=>{
  try{
@@ -95,7 +110,7 @@ $('btn').onclick=async()=>{
   await sendAT('AT+SPS:AND');await sendAT('AT+MTU:512');
   $('devName').textContent=device.name;
   $('btn').textContent='⌚ ON';
-    const chunks={};
+  const chunks={};
   for(const [a,b] of [[1,2],[1,3]]){
     const before=buf.length;
     await bgTx.writeValueWithoutResponse(frame(a,b));
@@ -103,19 +118,22 @@ $('btn').onclick=async()=>{
     chunks[a+'_'+b]=buf.slice(before);
   }
   const d12=chunks['1_2'],d13=chunks['1_3'];
-  const steps=d12[26]|(d12[27]<<8)|(d12[28]<<16)|(d12[29]<<24);
-  const spo2=d12[40];
-  const hr=d13[40];
-  setDay(steps,0,0);
-  $('spo2').textContent=spo2||'-';
-  $('hrNow').textContent=hr||'-'; localStorage.setItem('nix364_day',JSON.stringify({steps,spo2,hr,at:Date.now()}));
-  alert('Langkah '+steps+', HR '+hr+', SpO2 '+spo2);
+  const d={
+    steps:u32(d12,26),
+    kcal:u32(d12,30),
+    km:u32(d12,34)/1000,
+    spo2:d12[40],
+    batt:d12[42],
+    woSteps:u32(d12,114),
+    woKm:u32(d12,122)/1000,
+    hr:d13[40],
+    at:Date.now()
+  };
+  gambar(d);
+  localStorage.setItem('nix364_day',JSON.stringify(d));
+  alert('Langkah '+d.steps+', '+d.kcal+' kkal, '+d.km.toFixed(2)+' km, baterai '+d.batt+'%');
  }catch(e){alert('ERROR: '+e.message);}
 };
 const saved=JSON.parse(localStorage.getItem('nix364_day')||'null');
-if(saved){
-  setDay(saved.steps,0,0);
-  $('spo2').textContent=saved.spo2||'-';
-  $('hrNow').textContent=saved.hr||'-';
-}else setDay(0,0,0);
+if(saved&&saved.kcal!==undefined)gambar(saved);
 </script>
