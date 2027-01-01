@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Dump Semua Nix</title>
+<title>Dump Semua Channel Nix</title>
 <style>
 body{font-family:sans-serif;background:#111;color:#eee;padding:16px;margin:0}
 button{padding:14px 20px;margin:4px 2px;font-size:16px;border-radius:12px;border:0;background:#eee;color:#111}
@@ -13,15 +13,14 @@ button:disabled{opacity:.4}
 </style>
 </head>
 <body>
-<h2>Dump Semua Nix Chron</h2>
+<h2>Dump Semua Channel Nix</h2>
 <div id="status">Belum connect</div>
 <button id="btnConnect">Connect</button>
-<button id="btnDump" disabled>Dump SEMUA</button>
+<button id="btnDump" disabled>Dump SEMUA Channel</button>
 <button id="btnSave" disabled>Download Hasil</button>
 <div id="log"></div>
-
 <script>
-let bgTx,buf=[],out='';
+let writers=[],readers={},out='';
 const $=id=>document.getElementById(id);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function log(t){$('log').textContent+=t+'\n';window.scrollTo(0,document.body.scrollHeight);}
@@ -38,101 +37,79 @@ function frame(a,b){
   const x=(~s)&0xffff;p[18]=x>>8;p[19]=x&0xff;
   return p;
 }
-async function tunggu(before){
-  let last=buf.length,stable=0;
+function total(){let n=0;for(const k in readers)n+=readers[k].length;return n;}
+async function tunggu(awal){
+  let last=total(),stable=0;
   for(let t=0;t<80;t++){
     await sleep(100);
-    if(buf.length===last){
+    if(total()===last){
       stable++;
-      const masuk=buf.length-before;
-      if(masuk===0&&stable>=12)break;
+      const masuk=total()-awal;
+      if(masuk===0&&stable>=10)break;
       if(masuk>0&&stable>=4)break;
-    }else{stable=0;last=buf.length;}
+    }else{stable=0;last=total();}
   }
-  return buf.slice(before);
 }
-
 $('btnConnect').onclick=async()=>{
   try{
     const device=await navigator.bluetooth.requestDevice({
       acceptAllDevices:true,
-      optionalServices:[
-        '0000fff0-0000-1000-8000-00805f9b34fb',
-        '0000ffe0-0000-1000-8000-00805f9b34fb',
-        '0000fee0-0000-1000-8000-00805f9b34fb',
-        '6e400001-b5a3-f393-e0a9-e50e24dcca9e'
-      ]
+      optionalServices:['c2e6ffb0-e966-1000-8000-bef9c223df6a']
     });
     const server=await device.gatt.connect();
     $('status').textContent='Connect: '+(device.name||device.id);
     out='DEVICE '+(device.name||'')+' '+new Date().toISOString()+'\n\n';
-    const services=await server.getPrimaryServices();
-    for(const svc of services){
-      out+='SERVICE '+svc.uuid+'\n';
-      const chars=await svc.getCharacteristics();
-      for(const ch of chars){
-        out+='CHAR '+ch.uuid+' notify='+ch.properties.notify+' write='+ch.properties.write+' writeNR='+ch.properties.writeWithoutResponse+'\n';
-        if(ch.properties.notify){
-          await ch.startNotifications();
-          ch.addEventListener('characteristicvaluechanged',e=>{
-            buf.push(...new Uint8Array(e.target.value.buffer));
-          });
-        }
-        if(!bgTx&&(ch.properties.writeWithoutResponse||ch.properties.write))bgTx=ch;
+    const svc=await server.getPrimaryService('c2e6ffb0-e966-1000-8000-bef9c223df6a');
+    const chars=await svc.getCharacteristics();
+    for(const ch of chars){
+      const nama=ch.uuid.slice(4,8);
+      out+='CHAR '+nama+' notify='+ch.properties.notify+' writeNR='+ch.properties.writeWithoutResponse+'\n';
+      if(ch.properties.notify){
+        readers[nama]=[];
+        await ch.startNotifications();
+        ch.addEventListener('characteristicvaluechanged',e=>{
+          readers[nama].push(...new Uint8Array(e.target.value.buffer));
+        });
       }
+      if(ch.properties.writeWithoutResponse)writers.push(ch);
     }
     out+='\n';
-    if(!bgTx){log('Channel kirim nggak ketemu');return;}
-    log('Siap. Channel: '+bgTx.uuid);
+    log('Kirim: '+writers.map(c=>c.uuid.slice(4,8)).join(','));
+    log('Terima: '+Object.keys(readers).join(','));
     $('btnDump').disabled=false;
   }catch(e){log('Error: '+e.message);}
 };
-
 $('btnDump').onclick=async()=>{
   $('btnDump').disabled=true;
-  buf=[];
   let no=0;
-  const total=256+40;
-
-  for(let a=0;a<16;a++){
-    for(let b=0;b<16;b++){
-      no++;
-      const before=buf.length;
-      try{await bgTx.writeValueWithoutResponse(frame(a,b));}catch(e){}
-      const chunk=await tunggu(before);
-      if(chunk.length>20)log(no+'/'+total+' BG '+a+' '+b+': '+chunk.length+'b ***');
-      else if(no%32===0)log(no+'/'+total+' ...');
-      out+='BG '+a+' '+b+' '+chunk.length+'\n'+hex(chunk)+'\n\n';
+  const totalCmd=writers.length*256;
+  for(const w of writers){
+    const wnama=w.uuid.slice(4,8);
+    for(let a=0;a<16;a++){
+      for(let b=0;b<16;b++){
+        no++;
+        const awal={};let awalTotal=total();
+        for(const k in readers)awal[k]=readers[k].length;
+        try{await w.writeValueWithoutResponse(frame(a,b));}catch(e){}
+        await tunggu(awalTotal);
+        for(const k in readers){
+          const chunk=readers[k].slice(awal[k]);
+          if(chunk.length===0)continue;
+          if(chunk.length>20)log(no+'/'+totalCmd+' '+wnama+' BG '+a+' '+b+' -> '+k+': '+chunk.length+'b ***');
+          out+='CH '+wnama+' BG '+a+' '+b+' -> '+k+' '+chunk.length+'\n'+hex(chunk)+'\n\n';
+        }
+        if(no%64===0)log(no+'/'+totalCmd+' ...');
+      }
     }
   }
-
-  const ats=['AT','AT+HELP','AT+?','AT+VER','AT+INFO','AT+DEV','AT+SN','AT+MAC',
-    'AT+BAT','AT+PWR','AT+SUT','AT+STZ','AT+TIME','AT+DATE',
-    'AT+HR','AT+HEART','AT+SPO2','AT+BP','AT+TEMP','AT+STEP','AT+STEPS',
-    'AT+SLEEP','AT+SLP','AT+STRESS','AT+STR','AT+HRV','AT+ECG','AT+PPG',
-    'AT+HEALTH','AT+SPORT','AT+GPS','AT+BLE','AT+WIFI','AT+NAME',
-    'AT+USER','AT+GOAL','AT+ALARM','AT+NOTIFY','AT+CALL','AT+MSG'];
-  const enc=new TextEncoder();
-  for(const cmd of ats){
-    no++;
-    const before=buf.length;
-    try{await bgTx.writeValueWithoutResponse(enc.encode(cmd+'\r\n'));}catch(e){}
-    const chunk=await tunggu(before);
-    const t=String.fromCharCode(...chunk.filter(x=>x>=9&&x<127));
-    log(no+'/'+total+' '+cmd+': '+chunk.length+'b '+t);
-    out+=cmd+' '+chunk.length+'\n'+hex(chunk)+'\n'+t+'\n\n';
-  }
-
-  log('SELESAI SEMUA. Tap Download Hasil.');
-  $('status').textContent='Selesai, download hasilnya';
+  log('SELESAI SEMUA CHANNEL. Tap Download Hasil.');
   $('btnSave').disabled=false;
   $('btnDump').disabled=false;
 };
-
 $('btnSave').onclick=()=>{
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob([out],{type:'text/plain'}));
-  a.download='nix364-semua.txt';
+  a.download='nix364-channel.txt';
   a.click();
 };
 </script>
